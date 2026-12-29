@@ -22,3 +22,19 @@ export function summarizeTask(task: ReturnType<FactoryStore['task']>) {
     })
   }
 }
+
+export function taskStatus(task: ReturnType<FactoryStore['task']>) {
+  const { claim, queueApproval, runs, ...record } = task
+  return {
+    ...record, ownershipHeld: !!claim,
+    claim: claim ? { owner: claim.owner, heartbeat: claim.heartbeat, started: claim.started } : null,
+    queueApproval: queueApproval ? { contractHash: queueApproval.contractHash, approvedAt: queueApproval.approvedAt,
+      workspaceRevision: queueApproval.workspaceRevision, requireSpecialist: queueApproval.requireSpecialist } : undefined,
+    runs: runs.map(run => {
+      const execution = run.execution
+      if (!execution?.controlled) return run
+      const { authHome: _privateHome, ...controlled } = execution.controlled
+      return { ...run, execution: { ...execution, controlled } }
+    })
+  }
+}

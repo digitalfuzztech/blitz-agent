@@ -32,6 +32,21 @@ The input supplies a unique `id`, `request`, `owner`, `mode: "controlled-native"
 
 The command performs MXC diagnostics and a read-only planning turn before permitting a separate write turn with delegation disabled. The stored plan includes dependency order, specialist evidence and approved references. The supported deterministic gates verify exact bytes without launching arbitrary project commands. The default test suite never makes a model request. Historical specimens `a831` and `a832` stopped at the specialist evidence gate and remain preserved as failed, reviewed attempts. Specimen `a833` completed the read-only specialist handoff, single-writer implementation, deterministic gate and claim release. See the [Milestone 3 closeout](docs/milestone-3-closeout.md). See the [execution report](docs/execution-engine-report.md).
 
+## Scheduled work
+
+```powershell
+node src/cli.ts queue add <project-id> <approved-input.json>
+node src/cli.ts queue status
+node src/cli.ts scheduler run [maxTasks]
+node src/cli.ts scheduler stop
+```
+
+`queue add` uses the same approval input as `workflow run`. Include `costReviewed: true` for the current unavailable monetary telemetry and use a dedicated auth home directly under Windows Temp. The submission atomically binds the task to the approved contract digest, Git revision and authentication directory identity. Approval stays private to the local registry. Queue status reports dependencies, ownership, verification evidence and recorded token observations without lease or claim tokens.
+
+`scheduler run` is a foreground dispatch command that may start approved model work. It processes one task at a time in creation order among eligible tasks, breaking ties by task ID. Its batch defaults to 20 and permits 1–100 attempts. It exits when the batch finishes, there is no eligible work or an active hold prevents progress. A stop request from another terminal drains the current task and stops further dispatch. Ctrl+C requests cancellation through the existing supervisor. Inspect the final task status for any retained hold.
+
+After restart, an eligible stale scheduled writer can continue through the existing quality-only recovery. An ambiguous gate retains its claim. Review uses `task review`. An independent eligible task may proceed while another waits for review. A rejection or failed prerequisite keeps its dependents ineligible. One live scheduled workflow passed within the approved synthetic Windows scope. Future live work requires its own operator approval. See the [acceptance evidence](docs/project-status-report.md#scheduled-live-acceptance).
+
 ## Registry and tasks
 
 Run from the factory checkout. Substitute an authorized project root when onboarding is approved. The CLI creates `.factory-state/factory.sqlite` on first state use. Keep this directory local, private to authorized factory operators and outside registered project roots.
@@ -97,8 +112,8 @@ node src/cli.ts task stale
 node src/cli.ts task reconcile probe-task reconciliation-input.json
 ```
 
-The execution command refuses unsupported modes. The supported b403 quality continuation is a historical, specimen-bound recovery. Other interrupted managed runs can retain ownership for investigation. Receipt files and an operator effects assertion do not authenticate historical termination. Missing identity, files or directories do not refund a repair reservation.
+The execution command refuses unsupported modes. The b403 quality continuation remains a historical specimen-bound recovery. Generic continuation uses a verified writer checkpoint for eligible managed runs. Ambiguous interruptions retain ownership for investigation. Receipt files and an operator effects assertion do not authenticate historical termination. Missing identity, files or directories do not refund a repair reservation.
 
 Artifacts contain the final JSON, sanitized JSONL summaries, a separate sanitized diagnostics log, and process identity and termination records. The digest comes from the same bytes used for schema and event validation. SQLite records the contract hash, execution ID, Git HEAD when applicable, and a bounded digest of working-tree contents at execution and verification. Git snapshots cover tracked and untracked nonignored files, including uncommitted edits. Operator-supplied gate booleans apply to the separate manual bookkeeping workflow.
 
-Use local storage and an authorized operator account. Within one registry, durable claims serialize use of the same canonical temporary authentication home across projects. This database lock does not coordinate independent databases or external clients. The tested MXC policy applies to sandboxed commands. Job Objects supervise lifetime. Hard monetary caps, arbitrary build/test execution, unattended recovery and client use remain outside this milestone.
+Use local storage and an authorized operator account. Within one registry, durable claims serialize use of the same canonical temporary authentication home across projects. The database lock covers that registry. External clients and other databases have separate ownership. The tested MXC policy applies to sandboxed commands. Job Objects supervise lifetime. Hard monetary caps, arbitrary build/test execution and client use remain outside the verified scope.

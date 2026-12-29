@@ -3,8 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { assert, FactoryError } from './contract.ts'
 import { contractSchema } from './schema.ts'
 import { FactoryStore } from './store.ts'
-import { executeTask, summarizeTask } from './execute.ts'
+import { executeTask, summarizeTask, taskStatus } from './execute.ts'
 import { requireIsolatedExecution } from './execution-readiness.ts'
+import { queueReport, runScheduler } from './scheduler.ts'
 
 function payload(filename: string | undefined) {
   assert(filename, 'USAGE', 'Provide a JSON input file path, or - for standard input.')
@@ -23,7 +24,8 @@ try {
     'project remove': [1], 'task add': [1], 'task list': [0, 1], 'task get': [1],
     'task claim': [2], 'task transition': [2], 'task heartbeat': [2], 'task stale': [0], 'task recover': [2],
     'task execute': [2], 'task reconcile': [2], 'task resume-quality': [2], 'task review': [2],
-    'workflow run': [2], 'workflow verify': [2]
+    'workflow run': [2], 'workflow verify': [2],
+    'queue add': [2], 'queue status': [0], 'scheduler run': [0, 1], 'scheduler stop': [0]
   }
   assert(rest.length === 0 && Object.hasOwn(arities, key) &&
     arities[key].includes([arg, extra].filter(value => value !== undefined).length),
@@ -37,8 +39,27 @@ try {
       case 'project get': result = store.lookup(arg); break
       case 'project remove': result = store.remove(arg); break
       case 'task add': result = store.createTask(payload(arg)); break
-      case 'task list': result = store.listTasks(arg); break
-      case 'task get': result = store.task(arg); break
+      case 'task list': result = store.listTasks(arg).map(taskStatus); break
+      case 'task get': result = taskStatus(store.task(arg)); break
+      case 'queue add': result = taskStatus(store.enqueueTask(arg, payload(extra))); break
+      case 'queue status': result = queueReport(store); break
+      case 'scheduler stop': result = store.stopScheduler(); break
+      case 'scheduler run': {
+        const controller = new AbortController()
+        const cancel = () => controller.abort()
+        process.on('SIGINT', cancel)
+        process.on('SIGTERM', cancel)
+        try {
+          const report = await runScheduler(store, arg === undefined ? undefined : Number(arg), controller.signal)
+          result = report
+          if (report.reason === 'ownership-held' || report.actions.some(action =>
+            action.error || (action.state !== 'succeeded' && action.state !== 'awaiting_review'))) process.exitCode = 1
+        } finally {
+          process.off('SIGINT', cancel)
+          process.off('SIGTERM', cancel)
+        }
+        break
+      }
       case 'task claim': result = store.claim(arg, payload(extra)); break
       case 'task transition': {
         const input = payload(extra)

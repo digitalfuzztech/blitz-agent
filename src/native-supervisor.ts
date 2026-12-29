@@ -76,7 +76,12 @@ export async function superviseControlled(taskId: string, directory: string, pha
     const layout = controlledLayout(project.root, validation.contract)
     assert(path.dirname(run.directory) === validation.contract.reporting.artifact_root,
       'ISOLATED_EXECUTION_UNSUPPORTED', 'Launch evidence is outside the approved controller directory.')
-    spec = { phase, ...layout, home: isolatedHome(run.controlled.authHome),
+    const home = isolatedHome(run.controlled.authHome)
+    if (task.queueApproval) assert(home === task.queueApproval.authHome &&
+      directoryIdentity(home) === task.queueApproval.authIdentity &&
+      run.contractHash === task.queueApproval.contractHash && run.workspaceRevision === task.queueApproval.workspaceRevision,
+    'NATIVE_APPROVAL', 'The queued native authorization changed before the phase launch.')
+    spec = { phase, ...layout, home,
       specialists: run.controlled.specialists, targetPaths: layout.targetPaths }
   } finally { database.close() }
   assert(pathWin.isAbsolute(spec.home), 'AUTH_ISOLATION', 'Dedicated authentication is required.')

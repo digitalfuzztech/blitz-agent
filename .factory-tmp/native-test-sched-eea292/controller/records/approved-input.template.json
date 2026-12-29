@@ -1,0 +1,10 @@
+{
+  "id": "m5-scheduled-acceptance-eea292",
+  "request": "Update only faq.json to use these exact values: {\"heading\":\"Scheduling a delivery\",\"action\":\"Show scheduling details\",\"details\":\"Use the scheduling window shown on your delivery confirmation.\"}. Return status ok in the supplied schema.",
+  "owner": "operator",
+  "mode": "controlled-native",
+  "approvedContractHash": "c0bf8b1cc061a7ae59c4496ad0b9a57b5f0a820a89bdc80503ef9881cc541d96",
+  "authHome": "<approved dedicated temporary Codex home>",
+  "costReviewed": true,
+  "requireSpecialist": false
+}

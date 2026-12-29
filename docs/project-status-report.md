@@ -32,6 +32,7 @@ PhpStorm remains the IDE and JetBrains Air remains the intended session and work
 | `src/quality-job.ps1`, `src/quality-worker.ts`, `src/quality-page.ts` | Supervise pinned Node and Edge. Validate JSON, render static HTML, compare expected values and check content, a disclosure interaction, ARIA and overflow through loopback DevTools. Dedicated profile and PNG output. |
 | `src/quality-recovery.ts` | Narrow validation and budget calculation for the original b403 verifying checkpoint. No authority to start a writer or repair. |
 | `src/managed-checkpoint.ts` | Validate the controller's persisted writer handoff, original planning lineage and same-snapshot gate evidence before generic quality continuation or managed approval. |
+| `src/scheduler.ts`, `src/scheduler-lease.ts` | Inspect task eligibility, acquire and fence the SQLite scheduler lease, run bounded serial batches through the managed workflow or quality continuation, and report operational status. |
 | `src/native-acceptance-policy.ts`, `src/native-acceptance-job.ps1` | Historical fixed Milestone 2 one-shot acceptance binding. Still used by its runner and historical validation. |
 | `tests/*.test.ts`, `tests/support/` | Guarded unit, protocol, SQLite, filesystem, native supervisor and quality tests. Support includes fixed mock workers and deterministic local tool fixtures. |
 | `tests/run-*.ts`, `tests/reconcile-milestone4-stop.ts`, `tests/complete-milestone4.ts`, `tests/audit-*.ts` | Explicit acceptance, non-model tool, review and audit entry points. Completion and reconcile tools are historical maintenance, outside the default suite. |
@@ -112,7 +113,7 @@ The guarded Windows suite passed all 100 baseline tests, and all 106 tests after
 | Durable completion and safe interrupted recovery | SQLite, phase records, receipts, reviewed reconciliation and generic quality-only continuation of a verified writer. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Interrupted or ambiguous gate activity retains its hold for investigation. |
 | Consolidated output and budgets | `execute.ts` and `store.ts` emit task results, logs, time, repairs and token usage. b403 report. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Monitoring, retention policy and trustworthy monetary accounting. |
 | IDE and Air visibility | PhpStorm development environment. Earlier Air plugin/session capability inspection. | FOUNDATION ONLY | Verify factory-to-Air correlation on an approved local pilot. |
-| Independent projects with unattended scheduling | Multiple SQLite registrations and global managed single-run guard. | FOUNDATION ONLY | Introduce a durable scheduler only after recovery and approval are usable. |
+| Independent projects with durable scheduling | Task-bound approvals, dependency-aware ordering, SQLite scheduler lease and global managed single-run guard. Verified across disposable project queues and with one live scheduled task. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Serial execution under operator-approved synthetic Windows contracts. |
 | Concurrent production or client execution | Explicit refusal. | NOT IMPLEMENTED | Separate scope approval and stronger isolation evidence. |
 
 ## Findings
@@ -147,14 +148,30 @@ The audit preserved all database files, registered worktrees, process receipts, 
 
 **Storage and changes.** Zero files deleted or archived. The only identified safe removal was 31 bytes of malformed duplicate documentation. New documentation and audit tooling add text, so the workspace did not shrink overall. Runtime source, the operational database and fixture evidence were not edited.
 
-## Milestone 5 readiness and sequence
+## Milestone 5 scheduling
 
-Both pre-Milestone 5 remediations are verified within the approved synthetic Windows scope. Milestone 5 can proceed under separate authorization. Managed concurrency remains one. Production and unattended execution remain outside the current scope.
+The implementation adds approved pending work to the existing task records and uses one renewable SQLite lease per factory registry. The foreground scheduler dispatches eligible tasks in timestamp and task-ID order across registered synthetic projects and retains one active execution. The same managed claim transaction checks the original approval, Git revision and authentication directory identity. Queue status and ordinary task queries omit claim tokens and dedicated authentication-home fields. Status records observed token counts by phase and reports monetary usage as unavailable. The scheduler preserves retained history and does not clean up evidence.
 
-1. Plan the minimum durable queue, dependency-aware claims, idempotent dispatch, restart and escalation reporting around the existing registry.
-2. Select a separately approved project pilot with a reviewed verifier and skill set. Record token usage and time independently of cost.
+The guarded Windows regression count increased from 106 to 113 with zero failures, skips or cancellations. Seven scheduling cases exercised real SQLite reopen and contention between processes, deterministic ordering, dependency blocking, contract and auth binding, exhausted budgets, another project's dispatch after a recovered completion, approval and rejection, graceful drain, and interrupted-gate ownership retention. The fixtures seed synthetic writer checkpoints and invoke real supervised Node and Edge gates. A fresh test dispatch reached persisted ownership and launch intent, where the test subprocess allowlist refused the native diagnostic. The separate approved run below verifies live scheduler-to-Codex completion.
 
-Retention cleanup automation, portability of nested evidence, and more build or browser adapters are useful follow-ups. They are not prerequisites for planning controlled local scheduling and must not substitute for recovery and review.
+Before live acceptance, all five registry hashes matched the baseline. After acceptance, all five passed integrity checks, the four historical fixture database hashes matched, and the operational registry recorded the new acceptance. A read-only comparison with the verified pre-run database matched the stored JSON for all six previous project rows and ten previous task rows. With the new task excluded from the artifact inventory, the 164 historical files matched their prior fingerprint `1eb0fa5413dafb9e327da4dd7c5a0741e711d07aa62b69315a8757518b1f721c`. b403 retained its execution ID, successful state, released ownership, recovery record, three passing gates and both screenshot hashes. Earlier failed tasks retained their outcomes. Implementation and guarded testing spent zero model requests. The closeout used one live scheduled workflow with one planning turn and one writing turn.
+
+### Scheduled live acceptance
+
+The approved specimen was `.factory-tmp/native-test-sched-eea292`, project ID `native-test-sched-eea292`, task ID `m5-scheduled-acceptance-eea292`. Its contract digest was `c0bf8b1cc061a7ae59c4496ad0b9a57b5f0a820a89bdc80503ef9881cc541d96` and detached workspace HEAD was `52d7597659c9ba95b22dd15a7f56aa34e5e07203`. The public registry and queue commands persisted the task with a valid contract, no dependencies and a dedicated temporary authentication home. An independent queue query found it was the sole eligible task and that no execution claim was held.
+
+`node src/cli.ts scheduler run 1` dispatched the task once. A separate query observed exactly one active claim during the write permission diagnostic. Both explicit Windows MXC diagnostics passed under the pinned Codex 0.180.0 and Job Object supervision. The run was `11fbc76f-56aa-4e74-8e0d-f0065035c3c0` and the execution was `6d3e148a-2efc-4a03-8d56-e24960b50b9c`.
+
+| Phase | Evidence | Elapsed |
+| --- | --- | --- |
+| MXC read and scoped write diagnostics | Both passed with a clean supervised exit. | 1,903 ms and 2,057 ms |
+| Read-only planning | `962fe063-6af0-4f47-97e9-ece8fa70be4d`, 9 events, matching structured result and terminal event, CLI and supervisor exit 0. | 14,658 ms |
+| Scoped writer | `5c1d98cd-b272-4b03-b93d-c9ace87e9083`, 20 events, matching structured result and terminal event, CLI and supervisor exit 0. | 21,292 ms |
+| Build and deterministic test | Both required gates passed. Build HTML SHA-256 `8827206aa3ab331469303cc460a567922042385afe36d687683c28f662f979c3`. | 831 ms and 917 ms |
+
+Only `faq.json` changed and it contained the three exact approved values. Its SHA-256 was `e51ece26679858248f7d44753add01075afbdaa0d24430d341e39d03e5895c77`. Source and protected workspace checks passed. The planner and writer left zero processes in their jobs and spawned no delegates. Reopening SQLite confirmed `queued → ready → running → verifying → succeeded` at task revision 94 with the execution claim and scheduler lease released. Active time was **43,951 ms** of the 180-second limit. Repairs and recovery attempts were zero.
+
+Planner usage was 19,950 input tokens, including 9,903 cached, and 301 output tokens. Writer usage was 43,927 input tokens, including 31,849 cached, and 309 output tokens. Both reported zero reasoning tokens. Monetary cost is unavailable. Build and test artifacts and receipts are retained under the specimen's `controller/artifacts/6d3e148a-2efc-4a03-8d56-e24960b50b9c` directory.
 
 ## Operator commands
 
@@ -171,6 +188,10 @@ node src/cli.ts project get <project-id>
 node src/cli.ts task list [project-id]
 node src/cli.ts task get <task-id>
 node src/cli.ts task stale
+node src/cli.ts queue add <project-id> <approved-input.json>
+node src/cli.ts queue status
+node src/cli.ts scheduler run [maxTasks]
+node src/cli.ts scheduler stop
 node src/cli.ts task resume-quality <task-id> <checkpoint.json>
 node src/cli.ts task review <task-id> <review.json>
 node src/cli.ts workflow verify <project-id> <approved-input.json>
@@ -203,4 +224,4 @@ ai-agentic-development/
 
 Audit changes are `tests/audit-project-status.ts` and this report, plus status and documentation consolidation in `AGENTS.md`, `README.md`, `docs/architecture.md`, `docs/workflow.md`, `docs/multi-project-model.md`, `docs/implementation-roadmap.md` and `docs/execution-engine-report.md`.
 
-**PRE-MILESTONE 5 REMEDIATION COMPLETE — READY FOR MILESTONE 5**
+**MILESTONE 5 COMPLETE — VERIFIED WITHIN APPROVED SCOPE**

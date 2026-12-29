@@ -1,0 +1,8 @@
+Return a concise development plan using the response schema. This entire turn is read-only. Do not edit files.
+Requirement: Update only faq.json to use these exact values: {"heading":"Scheduling a delivery","action":"Show scheduling details","details":"Use the scheduling window shown on your delivery confirmation."}. Return status ok in the supplied schema.
+Read applicable project instructions: ["AGENTS.md"].
+Use exactly these required gate IDs: ["build","test"]. Tool IDs: ["codex"].
+Approved edit paths for the later writer: ["faq.json"]. Repair limit: 0.
+Report work items with dependency IDs. Keep the plan short. Do not include private reasoning or raw tool payloads.
+Skill catalogue references: []. Suggest relevant IDs from this list only.
+Do not delegate. Return no specialists.

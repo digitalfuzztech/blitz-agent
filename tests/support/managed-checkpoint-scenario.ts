@@ -4,8 +4,10 @@ import './no-codex.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { FactoryStore } from '../../src/store.ts'
 import { controllerDb, disposableRoot, operation } from '../../src/controlled-policy.ts'
 import { digest, directoryIdentity, PINNED_CLI, PINNED_VERSION } from '../../src/execution-adapter.ts'
@@ -13,9 +15,19 @@ import { snapshot } from '../../src/git-index-evidence.ts'
 import { executionConfiguration } from '../../src/execution-readiness.ts'
 import { compileQualityPage } from '../../src/quality-page.ts'
 import { superviseQuality } from '../../src/native-supervisor.ts'
+import { runScheduler } from '../../src/scheduler.ts'
+import { canonical } from '../../src/contract.ts'
 
 assert.match(path.basename(path.dirname(path.resolve(controllerDb))), /^fc-[a-z0-9]{6}$/i)
 const template = JSON.parse(readFileSync('contract-template.json', 'utf8'))
+const authFixtures = new Set<string>()
+const windowsTemp = canonical(tmpdir())
+process.on('exit', () => {
+  for (const home of authFixtures) {
+    assert(path.dirname(home) === windowsTemp && /^codex-factory-auth-[a-f0-9]{32}(-retained)?$/.test(path.basename(home)))
+    if (lstatSync(home, { throwIfNoEntry:false })?.isDirectory() && canonical(home) === home) rmSync(home,{recursive:true})
+  }
+})
 const values = { heading: 'Delivered', action: 'Show details', details: 'Approved test data.' }
 const schema = { type: 'object', properties: { status: { type: 'string', const: 'ok' } },
   required: ['status'], additionalProperties: false }
@@ -34,7 +46,7 @@ function clock() {
   return Date.now()
 }
 
-function fixture(name: string, review: boolean) {
+function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpoint', failing = false) {
   const projectId = 'native-test-' + name
   const base = path.join(disposableRoot, projectId)
   const control = path.join(base, 'controller')
@@ -62,7 +74,7 @@ function fixture(name: string, review: boolean) {
   contract.capabilities = []
   contract.tools = [{ id: 'codex', kind: 'codex-cli', executable_or_integration_ref: PINNED_CLI,
     version: PINNED_VERSION, status: 'verified', permitted_operations: [operation] }]
-  const kinds = name === 'approve' ? ['build', 'test', 'browser'] : ['build', 'test']
+  const kinds = ['approve', 'stop'].includes(name) ? ['build', 'test', 'browser'] : ['build', 'test']
   contract.commands = kinds.map(kind => ({ id: kind, executable: 'factory-node-verifier', args: [kind], cwd: '.',
     timeout_seconds: kind === 'browser' ? 35 : 12, environment_refs: [] }))
   contract.quality.gates = kinds.map(kind => ({ id: kind, required: true, command_ref: kind,
@@ -74,7 +86,8 @@ function fixture(name: string, review: boolean) {
   contract.limits.max_repair_cycles = 1
   contract.execution = { tool_id: 'codex', sandbox: 'workspace-write', approval: 'never', cwd: work,
     timeout_seconds: 75, schema_file: 'schema.json', result_gate: 'build' }
-  contract.verification = { version: 1, input: 'faq.json', expected: values, review }
+  contract.verification = { version: 1, input: 'faq.json',
+    expected: failing ? { ...values, heading: 'Expected but missing' } : values, review }
   contract.controlled_native = { version: 1, writes: [{ path: 'faq.json', operation: 'modify' }], checks: [] }
   const contractFile = path.join(source, 'factory.project.json')
   writeFileSync(contractFile, JSON.stringify(contract))
@@ -89,8 +102,19 @@ function fixture(name: string, review: boolean) {
   const initial = snapshot(config.layout!)
   writeFileSync(path.join(work, 'faq.json'), JSON.stringify(values))
   const current = snapshot(config.layout!)
-  const task = store.createTask({ projectId, id: 'task-' + name, request: 'Synthetic checkpoint',
-    acceptance: ['structured-output:build'] })
+  const authHome = scheduled ? path.join(windowsTemp, 'codex-factory-auth-' + randomUUID().replaceAll('-', '')) :
+    path.join(base, 'synthetic-reservation')
+  const approval = { id: 'task-' + name, request: 'Synthetic checkpoint', owner: 'fixture',
+    approvedContractHash: registered.validation.hash!, authHome, mode: 'controlled-native' as const,
+    costReviewed: true, requireSpecialist: true }
+  if (scheduled) {
+    mkdirSync(authHome)
+    authFixtures.add(authHome)
+    writeFileSync(path.join(authHome, 'auth.json'), '{}')
+    writeFileSync(path.join(authHome, 'config.toml'), 'cli_auth_credentials_store = "file"')
+  }
+  const task = scheduled ? store.enqueueTask(projectId, approval) :
+    store.createTask({ projectId, id: approval.id, request: approval.request, acceptance: ['structured-output:build'] })
   const runId = randomUUID()
   const executionId = randomUUID()
   const directory = path.join(artifacts, executionId)
@@ -131,7 +155,6 @@ function fixture(name: string, review: boolean) {
   writeFileSync(path.join(writer.dir, 'final.json'), final)
   writeFileSync(path.join(writer.dir, 'response.schema.json'), config.schemaBytes)
   writeFileSync(path.join(writer.dir, 'verification.json'), JSON.stringify(verification))
-  const authHome = path.join(base, 'synthetic-reservation')
   Object.assign(task, { state: 'verifying', revision: 5, contractHash: registered.validation.hash, repairs: 1, elapsedMs: 700,
     claim: { token: 'old-controller', owner: 'fixture', authHome: authHome.toLowerCase(), started: clock()-40_000, heartbeat: clock()-39_000 } })
   const execution = { id: executionId, directory, directoryIdentity: directoryIdentity(directory), contractHash: registered.validation.hash,
@@ -173,14 +196,17 @@ function fixture(name: string, review: boolean) {
     return gate.id
   }
   const key: Key = { projectId, runId, executionId, revision: task.revision }
-  persist()
-  return { store, task, key, execution, work, source, contractFile, writer, persist, completedBuild }
+  if (scheduled !== 'pending') persist()
+  return { store, task, key, execution, work, source, contractFile, writer, persist, completedBuild, approval }
 }
 
 function cli(command: string, id: string, input: object) {
-  return new Promise<{code: number|null; data: any}>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import','./tests/support/no-codex.mjs','src/cli.ts','task',command,id,'-'],
-      { windowsHide:true, stdio:['pipe','pipe','pipe'] })
+  return commandLine(['task', command, id, '-'], input).result
+}
+function commandLine(args: string[], input?: object) {
+  const child = spawn(process.execPath, ['--import','./tests/support/no-codex.mjs','src/cli.ts', ...args],
+    { windowsHide:true, stdio:['pipe','pipe','pipe'] })
+  const result = new Promise<{ code: number|null; data: any }>((resolve, reject) => {
     let out = '', err = ''
     child.stdout.on('data', data => { out += data })
     child.stderr.on('data', data => { err += data })
@@ -189,19 +215,185 @@ function cli(command: string, id: string, input: object) {
       try { resolve({code,data:JSON.parse(out.trim() || err.split(/\r?\n/).find(line => line.startsWith('{')) || '')}) }
       catch (error) { reject(new Error(`CLI output missing (${code}): ${err}`,{cause:error})) }
     })
-    child.stdin.end(JSON.stringify(input))
+    child.stdin.end(input === undefined ? undefined : JSON.stringify(input))
   })
+  return { child, result }
 }
 function reopen(id: string) {
   const s = new FactoryStore(controllerDb, clock)
   try { return s.task(id) } finally { s.close() }
+}
+async function until(predicate: () => boolean) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (predicate()) return
+    await delay(25)
+  }
+  assert.fail('Timed out waiting for the scheduler checkpoint.')
 }
 function reviewInput(key: Key, revision: number, decision: 'approve' | 'reject' = 'approve') {
   return { ...key, revision, decision, reviewer: 'QA fixture operator', reason: 'Verified fixture review' }
 }
 
 const scenario = process.argv[2]
-if (scenario === 'approve') {
+if (scenario === 'scheduler-queue') {
+  const first = fixture('first', false, 'pending')
+  const second = fixture('second', false, 'pending')
+  const add = (input: object) => commandLine(['queue', 'add', first.task.projectId, '-'], input).result
+  const dependent = { ...first.approval, id: 'dependent', dependencies: [first.task.id] }
+  assert.equal((await add(dependent)).code, 0)
+  assert.equal((await add(dependent)).data.error, 'DUPLICATE_TASK')
+  assert.equal((await add({ ...dependent, id:'wrong-approval', approvedContractHash:'0'.repeat(64) })).data.error, 'NATIVE_APPROVAL')
+  assert.equal((await add({ ...dependent, id:'unreviewed-cost', costReviewed:false })).data.error, 'COST_REVIEW_REQUIRED')
+  assert.equal((await add({ ...dependent, id:'cross-project', dependencies:[second.task.id] })).data.error, 'INVALID_DEPENDENCY')
+  first.store.createTask({ id: 'unapproved', projectId: first.task.projectId, request: 'Manual', acceptance: ['manual'] })
+  await assert.rejects(() => first.store.runControlled(first.task.id, { ...first.approval, revision:0 }), { code:'SCHEDULER_REQUIRED' })
+  first.store.close()
+  second.store.close()
+  const before = (await commandLine(['queue', 'status']).result).data
+  assert.deepEqual(before.tasks.filter((entry: any) => entry.scheduling.state === 'eligible').map((entry: any) => entry.id),
+    [first.task.id, second.task.id])
+  assert.equal(before.tasks.find((entry: any) => entry.id === 'dependent').scheduling.state,'waiting-dependency')
+  assert.equal(before.tasks.find((entry: any) => entry.id === 'unapproved').scheduling.state,'unapproved')
+  const changed = readFileSync(second.contractFile)
+  writeFileSync(second.contractFile, Buffer.concat([changed,Buffer.from('\n')]))
+  assert.equal((await commandLine(['queue','status']).result).data.tasks.find((e: any) => e.id === second.task.id).scheduling.state, 'contract-blocked')
+  const dispatch = await commandLine(['scheduler', 'run']).result
+  // The unchanged subprocess guard refuses the native diagnostic before a child can start.
+  assert.equal(dispatch.code, 1)
+  assert.deepEqual(dispatch.data.actions, [{ id:first.task.id, operation:'dispatch', state:'running' }])
+  assert.equal(dispatch.data.reason, 'ownership-held')
+  const current = reopen(first.task.id)
+  assert.equal(current.runs.length, 1)
+  assert.match(current.runs[0].execution!.investigation!, /TEST_PROCESS_DENIED/)
+  assert(current.claim)
+  const ordinary = (await commandLine(['task','get',first.task.id]).result).data
+  assert(!JSON.stringify(ordinary).includes(current.claim!.token))
+  assert(!JSON.stringify(ordinary).includes(first.approval.authHome))
+  assert(!JSON.stringify(dispatch.data).includes(first.approval.authHome))
+  assert.equal(reopen(second.task.id).runs.length, 0)
+} else if (scenario === 'scheduler-handoff') {
+  const first = fixture('done', false, 'checkpoint')
+  const second = fixture('next', false, 'pending')
+  const result = await commandLine(['scheduler','run']).result
+  assert.equal(result.code,1)
+  assert.deepEqual(result.data.actions,[{id:first.task.id,operation:'resume-quality',state:'succeeded'},
+    {id:second.task.id,operation:'dispatch',state:'running'}])
+  assert.equal(reopen(first.task.id).claim,null)
+  assert.equal(reopen(first.task.id).runs[0].id,first.key.runId)
+  assert.equal(reopen(second.task.id).runs.length,1)
+  assert.match(reopen(second.task.id).runs[0].execution!.investigation!, /TEST_PROCESS_DENIED/)
+  first.store.close()
+  second.store.close()
+} else if (scenario === 'scheduler-budget') {
+  const f = fixture('budget', false, 'pending')
+  const exhausted = f.store.task(f.task.id)
+  exhausted.elapsedMs = JSON.parse(readFileSync(f.contractFile, 'utf8')).limits.max_run_seconds * 1000
+  f.store.db.prepare('UPDATE tasks SET data=? WHERE id=?').run(JSON.stringify(exhausted), exhausted.id)
+  const next = fixture('auth', false, 'pending')
+  const home = next.approval.authHome
+  renameSync(home, home + '-retained')
+  authFixtures.add(home + '-retained')
+  mkdirSync(home)
+  writeFileSync(path.join(home, 'auth.json'), '{}')
+  writeFileSync(path.join(home, 'config.toml'), 'cli_auth_credentials_store = "file"')
+  const denied = await commandLine(['scheduler','run']).result
+  assert.equal(denied.code,1)
+  assert.deepEqual(denied.data.actions,[{id:next.task.id,operation:'dispatch',state:'ready',error:'NATIVE_APPROVAL'}])
+  const status = (await commandLine(['queue','status']).result).data.tasks
+  assert.equal(status.find((e: any) => e.id === exhausted.id).scheduling.state,'budget-blocked')
+  assert.equal(status.find((e: any) => e.id === next.task.id).lastScheduleIssue.code,'NATIVE_APPROVAL')
+  assert.equal(reopen(next.task.id).runs.length,0)
+  assert.equal(reopen(next.task.id).repairs,0)
+  f.store.close()
+  next.store.close()
+} else if (scenario === 'scheduler-review') {
+  const f = fixture('revr', true, 'checkpoint')
+  const dependent = f.store.enqueueTask(f.task.projectId, { ...f.approval, id:'after-review', dependencies:[f.task.id] })
+  const prior = structuredClone(f.task.runs[0].execution!.controlled!.phases)
+  f.execution.result.usage = { input_tokens: 10, cached_input_tokens: 4, output_tokens: 3, reasoning_output_tokens: 2 }
+  f.persist()
+  f.store.close()
+  const { code, data } = await commandLine(['scheduler','run']).result
+  assert.equal(code,0,JSON.stringify(data))
+  assert.deepEqual(data.actions, [{ id:f.task.id, operation:'resume-quality', state:'awaiting_review' }])
+  assert.equal(data.tasks.find((entry: any) => entry.id === dependent.id).scheduling.state,'waiting-dependency')
+  const report = data.tasks.find((entry: any) => entry.id === f.task.id)
+  assert.deepEqual(report.usage.observations[0].tokens,
+    { input_tokens:10, cached_input_tokens:4, output_tokens:3, reasoning_output_tokens:2 })
+  assert.equal(report.usage.monetary,'unavailable')
+  const after = reopen(f.task.id)
+  assert.equal(after.claim,null)
+  assert.equal(after.runs[0].id,f.key.runId)
+  assert.equal(after.runs[0].execution!.id,f.key.executionId)
+  assert.deepEqual(after.runs[0].execution!.controlled!.phases.slice(0,3),prior)
+  assert.equal(after.repairs,1)
+  assert(after.elapsedMs >= 1700)
+  assert.equal((await cli('review', f.task.id, reviewInput(f.key,after.revision))).code,0)
+  assert.equal((await commandLine(['queue','status']).result).data.tasks.find((e: any) => e.id === dependent.id).scheduling.state,'eligible')
+  assert.equal(reopen(f.task.id).runs.length,1)
+} else if (scenario === 'scheduler-terminal') {
+  const fail = fixture('fail', false, 'checkpoint', true)
+  await commandLine(['scheduler','run','1']).result.then(result => {
+    assert.equal(result.code,1)
+    assert.deepEqual(result.data.actions,[{id:fail.task.id, operation:'resume-quality', state:'failed'}])
+  })
+  const next = fail.store.enqueueTask(fail.task.projectId, { ...fail.approval, id:'after-fail', dependencies:[fail.task.id] })
+  const rejected = fixture('deny', true, 'checkpoint')
+  assert.equal((await commandLine(['scheduler','run']).result).code,0)
+  const review = reopen(rejected.task.id)
+  assert.equal((await cli('review',rejected.task.id,reviewInput(rejected.key,review.revision,'reject'))).data.state,'blocked')
+  const sibling = rejected.store.enqueueTask(rejected.task.projectId,
+    { ...rejected.approval, id:'after-reject', dependencies:[rejected.task.id] })
+  const final = (await commandLine(['scheduler','run']).result).data
+  assert.deepEqual(final.actions,[])
+  for (const id of [next.id,sibling.id]) assert.equal(final.tasks.find((entry: any) => entry.id === id).scheduling.state,'waiting-dependency')
+  assert.equal(reopen(fail.task.id).repairs,1)
+  assert.equal(reopen(fail.task.id).runs.length,1)
+  assert.equal(reopen(rejected.task.id).runs.length,1)
+  fail.store.close()
+  rejected.store.close()
+} else if (scenario === 'scheduler-stop') {
+  const f = fixture('stop', true, 'checkpoint')
+  const next = fixture('next', false, 'pending')
+  const dispatch = commandLine(['scheduler','run'])
+  await until(() => f.store.schedulerStatus().state === 'running')
+  await until(() => f.store.task(f.task.id).claim?.token !== 'old-controller')
+  assert.equal((await commandLine(['queue','status']).result).data.tasks.find((e: any) => e.id === next.task.id).scheduling.state,'resource-blocked')
+  assert.equal((await commandLine(['scheduler','run']).result).data.error,'SCHEDULER_BUSY')
+  assert.equal((await commandLine(['scheduler','stop']).result).data.state,'draining')
+  const done = await dispatch.result
+  assert.equal(done.code,0,JSON.stringify(done.data))
+  assert.equal(done.data.reason,'stopped')
+  assert.equal(done.data.actions.length,1)
+  assert.equal(reopen(f.task.id).state,'awaiting_review')
+  assert.equal(reopen(next.task.id).runs.length,0)
+  assert.equal(f.store.schedulerStatus().state,'idle')
+  f.store.close()
+  next.store.close()
+} else if (scenario === 'scheduler-interrupt') {
+  const f = fixture('lost', false, 'checkpoint')
+  const dispatch = commandLine(['scheduler','run'])
+  await until(() => f.store.task(f.task.id).runs[0].execution!.controlled!.phase === 'quality')
+  const oldToken = JSON.parse(String(f.store.db.prepare('SELECT data FROM scheduler_control WHERE id=1').get()!.data)).token
+  assert(dispatch.child.kill())
+  await dispatch.result.catch(() => {})
+  // Advance the restarted controller's clock past both persisted lease thresholds.
+  const restarted = new FactoryStore(controllerDb, () => Date.now() + 31_000)
+  const replacement = restarted.startScheduler()
+  assert.throws(() => f.store.renewScheduler(oldToken), { code:'SCHEDULER_FENCED' })
+  f.store.finishScheduler(oldToken)
+  assert.equal(restarted.schedulerStatus().state,'running')
+  restarted.finishScheduler(replacement)
+  const after = await runScheduler(restarted)
+  assert.equal(after.reason,'ownership-held')
+  assert.deepEqual(after.actions,[])
+  assert.equal(restarted.task(f.task.id).runs.length,1)
+  assert.equal(after.tasks.find(task => task.id === f.task.id)?.scheduling.state,'held')
+  assert.equal(restarted.task(f.task.id).repairs,1)
+  restarted.close()
+  await delay(1300)
+  f.store.close()
+} else if (scenario === 'approve') {
   const f = fixture('approve', true)
   f.store.close()
   const result = await cli('resume-quality', f.task.id, f.key)

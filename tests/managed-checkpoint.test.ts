@@ -15,7 +15,14 @@ for (const [scenario, name] of [
   ['approve','another synthetic writer reaches managed review with real gates and one concurrent decision'],
   ['review','approval survives restart and refuses missing, failed or changed evidence'],
   ['reject','rejection preserves evidence and repair accounting without launching another writer'],
-  ['refuse','recovery refuses absent trust, changed scope, interrupted gates and exhausted authority']
+  ['refuse','recovery refuses absent trust, changed scope, interrupted gates and exhausted authority'],
+  ['scheduler-queue','durable multi-project queue orders eligible work, binds approvals and fences dispatch'],
+  ['scheduler-handoff','scheduler releases a successful recovered task before dispatching another project'],
+  ['scheduler-budget','scheduler refuses exhausted task budgets and a replaced authentication allocation before launch'],
+  ['scheduler-review','scheduler resumes one original writer and releases dependencies only after review'],
+  ['scheduler-terminal','scheduler preserves failed and rejected outcomes and refuses dependent work'],
+  ['scheduler-stop','competing scheduler processes are fenced and an operator stop drains the current task'],
+  ['scheduler-interrupt','interrupted scheduler can restart without replaying an ambiguous gate']
 ]) {
   test(name, t => {
     const temp = canonical(tmpdir())
@@ -23,7 +30,7 @@ for (const [scenario, name] of [
     const root = canonical(mkdtempSync(path.join(temp,'fc-')))
     t.after(() => {
       assert(contains(temp,root) && path.dirname(root) === temp && /^fc-[a-z0-9]{6}$/i.test(path.basename(root)))
-      rmSync(root,{recursive:true,force:true})
+      rmSync(root,{recursive:true,force:true,maxRetries:4})
     })
     cpSync(path.join(source,'src'),path.join(root,'src'),{recursive:true})
     mkdirSync(path.join(root,'tests','support'),{recursive:true})

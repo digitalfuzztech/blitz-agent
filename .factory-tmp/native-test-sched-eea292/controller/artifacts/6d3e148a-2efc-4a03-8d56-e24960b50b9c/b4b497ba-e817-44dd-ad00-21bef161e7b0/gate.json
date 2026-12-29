@@ -1,0 +1,31 @@
+{
+  "durationMs": 831,
+  "receipt": {
+    "executionId": "b4b497ba-e817-44dd-ad00-21bef161e7b0",
+    "pid": 44104,
+    "created": "134430441110973224",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "build": {
+    "file": "faq.html",
+    "sha256": "8827206aa3ab331469303cc460a567922042385afe36d687683c28f662f979c3"
+  },
+  "gate": "build",
+  "kind": "build",
+  "required": true,
+  "projectId": "native-test-sched-eea292",
+  "taskId": "m5-scheduled-acceptance-eea292",
+  "executionId": "6d3e148a-2efc-4a03-8d56-e24960b50b9c",
+  "contractHash": "c0bf8b1cc061a7ae59c4496ad0b9a57b5f0a820a89bdc80503ef9881cc541d96",
+  "artifact": "6d3e148a-2efc-4a03-8d56-e24960b50b9c/b4b497ba-e817-44dd-ad00-21bef161e7b0/gate.json",
+  "snapshotHash": "05c1fd62d4b047e000fc8f1434c17461556e406165b23a38bc10fa8d77a8adf5"
+}

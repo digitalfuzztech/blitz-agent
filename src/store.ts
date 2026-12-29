@@ -25,6 +25,7 @@ import { snapshot, sameWorkspace, equivalentSource, indexDrift, legacyB401Identi
 import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { durableQuality, supportedQualityPhase, writerEvidence } from './managed-checkpoint.ts'
 import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
+import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
 const active = new Set(['running', 'verifying', 'repairing'])
@@ -44,6 +45,11 @@ const edges: Record<string, string[]> = {
 type Project = { id: string; root: string; roots: string[]; removed: boolean; executionPaths?: unknown }
 type Evidence = { gate: string; passed: boolean; artifact: string }
 type Claim = { owner: string; token: string; heartbeat: number; started: number; authHome?: string }
+type QueueApproval = {
+  contractHash: string; workspaceRevision: string; approvedAt: string; owner: string; authHome: string
+  authIdentity: string; costReviewed: boolean; requireSpecialist: boolean
+  maxRunSeconds: number; maxRepairCycles: number
+}
 type Run = { id: string; owner: string; startedAt: string; endedAt?: string; outcome?: string;
   review?: ManagedIdentity & { taskId: string; reviewer: string; decision: 'approve' | 'reject'; reason: string;
     at: string; snapshotHash: string }
@@ -66,7 +72,13 @@ type Task = {
   state: string; revision: number; createdAt: string; updatedAt: string
   contractHash: string | null; claim: Claim | null; repairs: number; elapsedMs: number
   runs: Run[]; events: Array<{ from: string | null; to: string; at: string; reason: string; runId: string | null }>
+  queueApproval?: QueueApproval
+  scheduleIssue?: { revision: number; at: string; operation: string; code: string }
 }
+
+type TaskInput = { id?: string; projectId: string; request: string; acceptance: string[]; dependencies?: string[] }
+type ControlledInput = { revision: number; owner: string; authHome: string; costReviewed?: boolean;
+  approvedContractHash: string; requireSpecialist?: boolean }
 
 function nonempty(value: unknown): asserts value is string {
   assert(typeof value === 'string' && value.trim(), 'INVALID_INPUT', 'Expected a nonempty string.')
@@ -250,7 +262,11 @@ export class FactoryStore {
     return JSON.parse(String(row.data))
   }
 
-  createTask(input: { id?: string; projectId: string; request: string; acceptance: string[]; dependencies?: string[] }) {
+  createTask(input: TaskInput) {
+    return this.transaction(() => this.insertTask(input))
+  }
+
+  private insertTask(input: TaskInput) {
     const { id = randomUUID(), projectId, request, acceptance, dependencies = [] } = input
     identifier(id)
     nonempty(request)
@@ -259,18 +275,96 @@ export class FactoryStore {
     assert(acceptance.length, 'INVALID_INPUT', 'Provide at least one acceptance criterion.')
     assert(!dependencies.includes(id) && new Set(dependencies).size === dependencies.length,
       'INVALID_DEPENDENCY', 'Dependencies must be unique and cannot include the task itself.')
+    this.project(projectId)
+    assert(!this.db.prepare('SELECT id FROM tasks WHERE id=?').get(id), 'DUPLICATE_TASK', `Task already exists: ${id}`)
+    for (const dependency of dependencies) assert(this.task(dependency).projectId === projectId,
+      'INVALID_DEPENDENCY', 'Cross-project dependencies require an approved interface.')
+    const at = new Date(this.now()).toISOString()
+    const task: Task = { id, projectId, request, acceptance, dependencies, state: 'queued', revision: 0,
+      createdAt: at, updatedAt: at, claim: null, contractHash: null, repairs: 0, elapsedMs: 0, runs: [],
+      events: [{ from: null, to: 'queued', at, reason: 'created', runId: null }] }
+    this.db.prepare('INSERT INTO tasks VALUES (?, ?)').run(id, JSON.stringify(task))
+    return task
+  }
+
+  enqueueTask(projectId: string, input: Omit<ControlledInput, 'revision'> & {
+    id: string; request: string; dependencies?: string[]; mode: 'controlled-native'
+  }) {
+    this.schedulerBoundary()
+    identifier(input.id)
+    nonempty(input.owner)
+    nonempty(input.request)
+    assert(input.mode === 'controlled-native' && input.owner.length <= 120 && input.request.length <= 6000 &&
+      (input.requireSpecialist === undefined || typeof input.requireSpecialist === 'boolean') &&
+      (input.costReviewed === undefined || typeof input.costReviewed === 'boolean'),
+    'NATIVE_APPROVAL', 'Enqueue an approved controlled-native task with a stable ID and bounded inputs.')
     return this.transaction(() => {
-      this.project(projectId)
-      assert(!this.db.prepare('SELECT id FROM tasks WHERE id=?').get(id), 'DUPLICATE_TASK', `Task already exists: ${id}`)
-      for (const dependency of dependencies) assert(this.task(dependency).projectId === projectId,
-        'INVALID_DEPENDENCY', 'Cross-project dependencies require an approved interface.')
-      const at = new Date(this.now()).toISOString()
-      const task: Task = { id, projectId, request, acceptance, dependencies, state: 'queued', revision: 0,
-        createdAt: at, updatedAt: at, claim: null, contractHash: null, repairs: 0, elapsedMs: 0, runs: [],
-        events: [{ from: null, to: 'queued', at, reason: 'created', runId: null }] }
-      this.db.prepare('INSERT INTO tasks VALUES (?, ?)').run(id, JSON.stringify(task))
+      const { validation } = this.lookup(projectId)
+      const contract = validation.contract
+      assert(validation.status === 'valid' && contract?.controlled_native && validation.hash === input.approvedContractHash,
+        'NATIVE_APPROVAL', 'Approve the exact valid synthetic project contract before enqueueing.')
+      this.scheduledCost(contract, input.costReviewed === true)
+      assert(!input.requireSpecialist || (contract.expertise.delegation.mode === 'conditional' &&
+        contract.expertise.delegation.max_concurrent_agents === 2), 'NATIVE_APPROVAL', 'The contract does not authorize a specialist.')
+      const task = this.insertTask({ id: input.id, projectId, request: input.request, dependencies: input.dependencies,
+        acceptance: [`structured-output:${contract.execution.result_gate}`] })
+      const { plan, home } = this.executionPreflight(task.id, input.authHome)
+      assert(plan.policy === controlled.operation && plan.revision, 'NATIVE_APPROVAL', 'The approved revision and managed layout are required.')
+      assert(process.env.LOCALAPPDATA && path.dirname(home) === canonical(path.join(process.env.LOCALAPPDATA, 'Temp')),
+        'AUTH_ISOLATION', 'The scheduled authentication home must be a direct child of the native Windows Temp directory.')
+      task.queueApproval = { contractHash: input.approvedContractHash, workspaceRevision: plan.revision,
+        approvedAt: task.createdAt, owner: input.owner, authHome: home, authIdentity: directoryIdentity(home),
+        costReviewed: input.costReviewed === true, requireSpecialist: input.requireSpecialist === true,
+        maxRunSeconds: contract.limits.max_run_seconds, maxRepairCycles: contract.limits.max_repair_cycles }
+      this.save(task)
       return task
     })
+  }
+
+  private scheduledCost(contract: any, reviewed: boolean) {
+    const cost = contract.limits.cost
+    assert(cost.enforcement !== 'hard' && cost.unavailable_action === 'human-review' && reviewed,
+      'COST_REVIEW_REQUIRED', 'Monetary usage is unavailable. Scheduling requires advisory limits and explicit cost review.')
+  }
+
+  private schedulerBoundary() {
+    assert(process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb),
+      'ISOLATED_EXECUTION_UNSUPPORTED', 'Use the controlled Windows factory registry.')
+  }
+
+  schedulerStatus() { return leaseStatus(this.db, this.now()) }
+
+  startScheduler() {
+    this.schedulerBoundary()
+    return this.transaction(() => acquireLease(this.db, this.now()))
+  }
+
+  renewScheduler(token: string) {
+    return this.transaction(() => renewLease(this.db, token, this.now()))
+  }
+
+  stopScheduler() {
+    this.schedulerBoundary()
+    return this.transaction(() => stopLease(this.db, this.now()))
+  }
+
+  finishScheduler(token: string) {
+    this.transaction(() => releaseLease(this.db, token))
+  }
+
+  noteScheduleIssue(token: string, id: string, revision: number, operation: string, code: string) {
+    this.transaction(() => {
+      ownLease(this.db, token, this.now())
+      const task = this.task(id)
+      if (!task.queueApproval || task.revision !== revision) return
+      task.scheduleIssue = { revision, at: new Date(this.now()).toISOString(), operation, code }
+      this.save(task)
+    })
+  }
+
+  private schedulerAdmission(token: string, signal?: AbortSignal) {
+    const lease = ownLease(this.db, token, this.now())
+    assert(!lease.stop && !signal?.aborted, 'SCHEDULER_STOPPED', 'Scheduler is stopping before a new launch.')
   }
 
   private ready(task: Task, costReviewed = false) {
@@ -461,13 +555,28 @@ export class FactoryStore {
     return requireIsolatedExecution()
   }
 
-  async runControlled(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean;
-    approvedContractHash: string; requireSpecialist?: boolean }, signal?: AbortSignal, verificationOnly = false) {
+  runControlled(id: string, input: ControlledInput, signal?: AbortSignal, verificationOnly = false) {
+    return this.runControlledWorkflow(id, input, signal, verificationOnly)
+  }
+
+  async runScheduled(id: string, revision: number, token: string, signal?: AbortSignal) {
+    this.schedulerAdmission(token, signal)
+    const task = this.task(id)
+    const approval = task.queueApproval
+    assert(approval, 'NATIVE_APPROVAL', 'The task has no persisted scheduling approval.')
+    return this.runControlledWorkflow(id, { revision, owner: approval.owner, authHome: approval.authHome,
+      costReviewed: approval.costReviewed, approvedContractHash: approval.contractHash,
+      requireSpecialist: approval.requireSpecialist }, signal, false, token)
+  }
+
+  private async runControlledWorkflow(id: string, input: ControlledInput, signal?: AbortSignal,
+    verificationOnly = false, schedulerToken?: string) {
     assert(typeof input.approvedContractHash === 'string' && /^[a-f0-9]{64}$/.test(input.approvedContractHash) &&
       (input.requireSpecialist === undefined || typeof input.requireSpecialist === 'boolean'),
     'NATIVE_APPROVAL', 'Provide the reviewed contract digest and an explicit native policy.')
     assert(process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb),
       'ISOLATED_EXECUTION_UNSUPPORTED', 'Use the local Windows factory registry for the approved workflow.')
+    assert(!this.task(id).queueApproval || schedulerToken, 'SCHEDULER_REQUIRED', 'Use the scheduler for an approved queued task.')
     const { task, project, contract, plan } = this.executionPreflight(id, input.authHome)
     const previous = task.runs.at(-1)?.execution
     const offlineRepair = verificationOnly && task.state === 'failed' &&
@@ -477,8 +586,8 @@ export class FactoryStore {
       ((task.state === 'queued' || task.state === 'ready') && task.runs.length === 0 || offlineRepair) && !signal?.aborted,
     'NATIVE_APPROVAL', 'Controlled execution requires a new approved task and the exact reviewed project contract.')
     this.revision(task, input.revision)
-    const binding = { ...input, contractHash: input.approvedContractHash, requireSpecialist: input.requireSpecialist === true,
-      verificationOnly }
+    const binding = { contractHash: input.approvedContractHash, requireSpecialist: input.requireSpecialist === true,
+      verificationOnly, schedulerToken, signal }
     const layout = plan.layout
     const gateDefinitions = qualityPolicy(contract)
     assert(!verificationOnly || (contract.verification && contract.controlled_native.checks.length === 0 &&
@@ -744,9 +853,23 @@ export class FactoryStore {
     return { task, run, execution, contract, plan, current: snapshot(plan.layout) }
   }
 
-  async resumeManagedQuality(id: string, input: ManagedIdentity, signal?: AbortSignal) {
+  resumeManagedQuality(id: string, input: ManagedIdentity, signal?: AbortSignal) {
+    return this.continueManagedQuality(id, input, signal)
+  }
+
+  resumeScheduledQuality(id: string, input: ManagedIdentity, token: string, signal?: AbortSignal) {
+    return this.continueManagedQuality(id, input, signal, token)
+  }
+
+  private async continueManagedQuality(id: string, input: ManagedIdentity, signal?: AbortSignal, schedulerToken?: string) {
     const resumed = this.transaction(() => {
+      if (schedulerToken !== undefined) this.schedulerAdmission(schedulerToken, signal)
       const { task, execution, contract, plan, current } = this.managedCheckpoint(id, input)
+      if (schedulerToken !== undefined) {
+        assert(task.queueApproval?.contractHash === execution.contractHash &&
+          task.queueApproval.workspaceRevision === execution.workspaceRevision,
+        'NATIVE_APPROVAL', 'Automatic continuation requires the original scheduling approval.')
+      }
       const now = this.now()
       const prior = task.claim
       assert(task.state === 'verifying' && prior && prior.started <= prior.heartbeat &&
@@ -937,12 +1060,26 @@ export class FactoryStore {
   }
 
   private beginManagedExecution(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean },
-    nativeWrite: boolean, approved?: { contractHash: string; requireSpecialist: boolean; verificationOnly?: boolean }) {
+    nativeWrite: boolean, approved?: { contractHash: string; requireSpecialist: boolean; verificationOnly?: boolean;
+      schedulerToken?: string; signal?: AbortSignal }) {
     nonempty(input.owner)
     const fixture = nativeWrite ? null : this.fixtureRoot()
     return this.transaction(() => {
       if (fixture) assert(contains(fixture, canonical(input.authHome)), 'FIXTURE_SCOPE', 'Fixture authentication metadata must stay in the test directory.')
       const { task, project, plan, home, contract } = this.executionPreflight(id, input.authHome)
+      if (task.queueApproval) {
+        const queued = task.queueApproval
+        assert(approved?.schedulerToken && !approved.verificationOnly &&
+          queued.contractHash === approved.contractHash && queued.workspaceRevision === plan.revision &&
+          queued.authHome === home && queued.authIdentity === directoryIdentity(home) &&
+          queued.owner === input.owner && queued.requireSpecialist === approved.requireSpecialist &&
+          queued.costReviewed === input.costReviewed,
+        'NATIVE_APPROVAL', 'The original queued contract, revision, specialist policy or authentication binding changed.')
+        this.scheduledCost(contract, queued.costReviewed)
+        assert(task.repairs <= contract.limits.max_repair_cycles,
+          'LIMIT_EXHAUSTED', 'The originally approved repair budget is exhausted.')
+        this.schedulerAdmission(approved.schedulerToken, approved.signal)
+      }
       if (fixture) assert([project.root, plan.snapshot.cwd.path, plan.snapshot.artifacts.path, home]
         .every(target => contains(fixture, target)), 'FIXTURE_SCOPE', 'Fixture project and outputs must stay in the test directory.')
       assert(plan.policy === (approved ? controlled.operation : nativeWrite ? native.operation : 'structured-codex-probe'),
