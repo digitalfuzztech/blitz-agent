@@ -1,0 +1,32 @@
+# Implementation roadmap
+
+Each stage requires separate authorization. Completing this foundation does not authorize later implementation, installations or configuration changes.
+
+| Stage | Deliverable | Acceptance criteria |
+| --- | --- | --- |
+| 0 — Foundation (complete) | Operating instructions and five design documents | Architecture is consistent and existing files were preserved |
+| 1 — Capability validation and project contract | Versioned capability evidence and a minimal registration/state format proposal | Verify CLI execution, output, session/recovery behavior, native delegation availability, skill discovery and Air visibility against installed versions and official docs; mark unsupported/unknown behavior; validate two distinct project records without executing their code |
+| 2a — Factory Core (Milestone 1 complete) | Local project registry, versioned contract validation and persistent task CLI | Test registrations, canonical path conflicts, contract readiness, guarded transitions, concurrent ownership, atomic persistence and restart recovery |
+| 2b — Codex Execution Engine (Milestone 2 verified with limitations) | Native Windows CLI adapter, disposable project probe and managed execution recovery | Verified pinned invocation, JSONL, exit codes and structured output in a real probe. Tested process-tree timeout, cancellation and recovery with mock processes. Client pilot, project command gates and stronger runtime containment remain pending |
+| 2c — Milestone 2 remediation | Independent supervision, conservative effects recovery and evidence integrity | Test process creation and controller loss on Windows, fail closed at the live entry point, and serialize shared authentication state within one registry. Whole-process filesystem and network isolation remains unsupported |
+| 2d — Milestone 2A targeted remediation | Disable unsupported entry points through the lowest runnable layer and separate fixture tests | Production holds claims when evidence is unauthenticated. The approved follow-up uses the pinned local Windows CLI and native permission policy for one disposable run. |
+| 2e — Controlled native write acceptance (incomplete) | Scoped edit verification and supervised task completion in one synthetic Git worktree | The MXC diagnostic passed. The single live run exited cleanly and made only the expected edit. The verifier rejected unexpected event items and retained ownership. The one-shot authorization is spent. |
+| 3 — Independent multi-project operation (blocked on verified OS isolation) | Registration/discovery and per-project execution records | Two projects with different stacks run without shared writes, environment collisions or accounting leakage; conflicting execution ownership is rejected; dependencies, cancellation and restart are tested |
+| 4 — Verification and selective expertise | Project-specific QA plus reviewed skill catalogue and conditional delegation | Demonstrate relevant builds/tests/browser/visual checks, evidence retention, bounded repair escalation, selective skill loading and a justified specialist task; inspect delegated integration; no standing team |
+| 5 — Bounded autonomy and observability | Controlled unattended runs with recovery and monitoring | Demonstrate stale-run recovery, durable state writes, idempotency safeguards, dependency blocking, measurable limits and escalation; distinguish measured, estimated and unavailable costs; verify retention and cleanup policy |
+| 6 — Evidence-driven extensions (optional) | SDK/App Server or custom infrastructure only for an observed gap | Document the native limitation, alternatives and operational cost; obtain authorization; prove the extension closes the gap with an acceptance test and rollback plan |
+
+## Decisions to resolve before implementation
+
+- Which installed Codex CLI and Air versions/interfaces can support the required automation and visibility? Which capabilities require manual steps?
+- What minimal registry and durable task-record format/location will support inspection, safe writes and recovery?
+- Which pilot projects are authorized, where are their roots, and what checks and isolation do their stacks require?
+- What numeric repair, runtime and cost limits apply, and what telemetry/control mechanisms can actually enforce them?
+- What skill sources and installation scopes are approved, and how does the installed Codex discover project skills?
+- When should human review be required, and where should blocked-run escalation be surfaced? External messages require explicit authorization.
+
+## Git decision
+
+The inspected workspace contained only `.idea` metadata and no Git repository. Git initialization is unnecessary for this documentation-only task and was not performed. Consider versioning the foundation in a later authorized stage for history and review, with an explicit decision about excluding IDE-local metadata. Do not modify `.idea` to do so.
+
+Production execution remains fail-closed. Native MXC acceptance covers model-generated commands under the scoped policy. Independent project execution remains outside this acceptance, and Milestone 3 has not started.

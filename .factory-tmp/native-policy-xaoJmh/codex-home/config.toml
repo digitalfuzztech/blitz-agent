@@ -1,0 +1,34 @@
+[permissions.fixture-read]
+extends = ":read-only"
+[permissions.fixture-read.filesystem]
+":root" = "deny"
+":minimal" = "read"
+"C:\\Users\\Aashish Risal\\AppData\\Local\\JetBrains\\PhpStorm2026.2\\acp-agents\\.runtimes\\node\\24.13.0" = "read"
+":tmpdir" = "deny"
+":slash_tmp" = "deny"
+"D:\\Programming\\ai-agentic-development\\.factory-tmp\\native-policy-xaoJmh\\sibling" = "deny"
+"D:\\Programming\\ai-agentic-development\\.factory-tmp\\native-policy-xaoJmh\\source" = "deny"
+[permissions.fixture-read.filesystem.":workspace_roots"]
+"." = "read"
+"protected.txt" = "deny"
+[permissions.fixture-read.network]
+enabled = false
+allow_local_binding = false
+
+[permissions.fixture-write]
+extends = ":workspace"
+[permissions.fixture-write.filesystem]
+":root" = "deny"
+":minimal" = "read"
+"C:\\Users\\Aashish Risal\\AppData\\Local\\JetBrains\\PhpStorm2026.2\\acp-agents\\.runtimes\\node\\24.13.0" = "read"
+":tmpdir" = "deny"
+":slash_tmp" = "deny"
+"D:\\Programming\\ai-agentic-development\\.factory-tmp\\native-policy-xaoJmh\\sibling" = "deny"
+"D:\\Programming\\ai-agentic-development\\.factory-tmp\\native-policy-xaoJmh\\source" = "deny"
+"D:\\Programming\\ai-agentic-development\\.factory-tmp\\native-policy-xaoJmh\\scratch" = "write"
+[permissions.fixture-write.filesystem.":workspace_roots"]
+"." = "write"
+"protected.txt" = "deny"
+[permissions.fixture-write.network]
+enabled = false
+allow_local_binding = false

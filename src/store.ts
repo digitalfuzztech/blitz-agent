@@ -1,0 +1,706 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, statSync, lstatSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { assert, canonical, contains, identifier, loadContract, overlaps } from './contract.ts'
+import { executionConfiguration } from './execution-readiness.ts'
+import { artifactBytes, assess, digest, directoryIdentity, isolatedHome, PINNED_VERSION, readTermination } from './execution-adapter.ts'
+import { requireIsolatedExecution } from './execution-policy.ts'
+import type { Capture } from './execution-adapter.ts'
+import { isDeepStrictEqual } from 'node:util'
+import * as native from './native-acceptance-policy.ts'
+import { trustedNativeCapture } from './native-supervisor.ts'
+import { exactBytesGate, manifest, verifyEffects } from './workspace-effects.ts'
+import type { Manifest } from './workspace-effects.ts'
+
+const terminal = new Set(['succeeded', 'failed', 'cancelled'])
+const active = new Set(['running', 'verifying', 'repairing'])
+const edges: Record<string, string[]> = {
+  queued: ['ready', 'blocked', 'failed', 'cancelled'],
+  ready: ['blocked', 'failed', 'cancelled'],
+  running: ['verifying', 'blocked', 'failed', 'cancelled'],
+  verifying: ['repairing', 'awaiting_review', 'succeeded', 'blocked', 'failed', 'cancelled'],
+  repairing: ['running', 'verifying', 'blocked', 'failed', 'cancelled'],
+  awaiting_review: ['succeeded', 'blocked', 'failed', 'cancelled'],
+  blocked: ['ready', 'failed', 'cancelled'],
+  failed: ['queued'],
+  cancelled: ['queued'],
+  succeeded: []
+}
+
+type Project = { id: string; root: string; roots: string[]; removed: boolean; executionPaths?: unknown }
+type Evidence = { gate: string; passed: boolean; artifact: string }
+type Claim = { owner: string; token: string; heartbeat: number; started: number; authHome?: string }
+type Run = { id: string; owner: string; startedAt: string; endedAt?: string; outcome?: string;
+  evidence: Evidence[]; evidenceStart: number; execution?: {
+    id: string; directory: string; contractHash: string; contractRevision: string; schemaHash: string;
+    workspaceRevision: string | null; workspaceContentsHash?: string; cliVersion: string;
+    identity?: {executionId: string; pid: number; created: string};
+    result?: Record<string, unknown>; investigation?: string; stdoutBytes?: number; directoryIdentity?: string;
+    repairReserved?: boolean; fixturePhase?: 'prepared' | 'launch-intent'
+    initial?: { work: Manifest; source: Manifest; sibling: Manifest; scratch: Manifest; controllerCanary: string }
+  } }
+type Task = {
+  id: string; projectId: string; request: string; acceptance: string[]; dependencies: string[]
+  state: string; revision: number; createdAt: string; updatedAt: string
+  contractHash: string | null; claim: Claim | null; repairs: number; elapsedMs: number
+  runs: Run[]; events: Array<{ from: string | null; to: string; at: string; reason: string; runId: string | null }>
+}
+
+function nonempty(value: unknown): asserts value is string {
+  assert(typeof value === 'string' && value.trim(), 'INVALID_INPUT', 'Expected a nonempty string.')
+}
+
+function arrayOfStrings(value: unknown): asserts value is string[] {
+  assert(Array.isArray(value) && value.every(item => typeof item === 'string' && item.trim()),
+    'INVALID_INPUT', 'Expected an array of nonempty strings.')
+}
+
+export class FactoryStore {
+  // Only fixture preparations created by this store instance can be abandoned.
+  // This capability is deliberately not reconstructed after a restart.
+  #fixturePreparations = new Set<string>()
+  readonly db: DatabaseSync
+  readonly directory: string
+  readonly now: () => number
+
+  constructor(directory: string, now = Date.now) {
+    this.now = now
+    const absolute = path.resolve(directory)
+    const requested = path.join(canonical(path.dirname(absolute), true), path.basename(absolute))
+    const resolved = canonical(requested, true)
+    assert(contains(requested, resolved) && contains(resolved, requested), 'UNSAFE_STATE_PATH',
+      'Factory state directory must not redirect to another location.')
+    mkdirSync(requested, { recursive: true })
+    this.directory = canonical(requested)
+    const file = path.join(this.directory, 'factory.sqlite')
+    for (const name of ['factory.sqlite', 'factory.sqlite-journal', 'factory.sqlite-wal', 'factory.sqlite-shm']) {
+      try {
+        const info = lstatSync(path.join(this.directory, name))
+        assert(info.isFile() && !info.isSymbolicLink() && info.nlink === 1,
+          'UNSAFE_STATE_PATH', 'Factory database and sidecars must be ordinary, unlinked files.')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+    this.db = new DatabaseSync(file)
+    try {
+      this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL')
+      this.transaction(() => {
+        const { user_version } = this.db.prepare('PRAGMA user_version').get()!
+        assert(user_version === 0 || user_version === 1, 'STATE_VERSION', 'Unsupported factory database version.')
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE UNIQUE INDEX IF NOT EXISTS one_claim_per_project
+            ON tasks(json_extract(data, '$.projectId'))
+            WHERE json_type(data, '$.claim') = 'object';
+          CREATE UNIQUE INDEX IF NOT EXISTS one_claim_per_auth_home
+            ON tasks(json_extract(data, '$.claim.authHome'))
+            WHERE json_type(data, '$.claim.authHome') = 'text';
+          PRAGMA user_version = 1;
+        `)
+      })
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+  }
+
+  close() { this.db.close() }
+
+  private transaction<T>(operation: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = operation()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private rows(table: 'projects' | 'tasks'): string[] {
+    return this.db.prepare(`SELECT data FROM ${table} ORDER BY id`).all().map(row => String(row.data))
+  }
+
+  listProjects(): Project[] {
+    return this.rows('projects').map(data => JSON.parse(data)).filter(project => !project.removed)
+  }
+
+  register(rootInput: string, requestedId?: string) {
+    nonempty(rootInput)
+    const root = canonical(path.resolve(rootInput))
+    assert(statSync(root).isDirectory(), 'INVALID_ROOT', 'Project root must be a directory.')
+    assert(path.dirname(root) !== root && !overlaps(this.directory, root), 'UNSAFE_PATH',
+      'Project root must be separate from factory storage and cannot be a volume root.')
+    return this.transaction(() => {
+      const existing = this.rows('projects').map(data => JSON.parse(data) as Project)
+      for (const other of existing) {
+        if (other.removed) continue
+        assert(!other.roots.some(value => overlaps(root, value)), 'ROOT_CONFLICT',
+          `Root overlaps registered project or its declared paths: ${other.id}`)
+      }
+      const validation = loadContract(root)
+      assert(validation.status !== 'invalid', 'INVALID_CONTRACT', validation.errors.join('\n'))
+      const prior = existing.find(project => project.removed &&
+        contains(project.root, root) && contains(root, project.root))
+      const id = requestedId ?? validation.contract?.project.id ?? prior?.id ?? randomUUID()
+      identifier(id)
+      assert(!validation.contract || validation.contract.project.id === id,
+        'ID_MISMATCH', 'Requested ID differs from contract project.id.')
+      assert(!prior || prior.id === id, 'ID_MISMATCH',
+        `An archived registration reserves ID ${prior?.id} for this root.`)
+      const archived = existing.find(project => project.id === id)
+      assert(!archived || archived.removed && contains(archived.root, root) && contains(root, archived.root),
+        'DUPLICATE_PROJECT', `Project ID already reserved: ${id}`)
+      const project = { id, root, roots: [root, ...validation.roots ?? []], removed: false }
+      if (validation.contract?.execution) Object.assign(project, {
+        executionPaths: executionConfiguration(root, validation.contract).snapshot
+      })
+      this.checkProjectPaths(project, existing)
+      this.db.prepare('INSERT INTO projects VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+        .run(id, JSON.stringify(project))
+      return { ...project, validation, executionSupport: 'isolated-execution-unsupported' as const }
+    })
+  }
+
+  private checkProjectPaths(project: Project, existing: Project[]) {
+    for (const root of project.roots) {
+      assert(!overlaps(root, this.directory), 'ROOT_CONFLICT', 'Declared path overlaps factory storage.')
+      for (const other of existing) {
+        if (!other.removed && other.id !== project.id) {
+          assert(!other.roots.some(value => overlaps(root, value)), 'ROOT_CONFLICT',
+            `Declared path overlaps project ${other.id}: ${root}`)
+        }
+      }
+    }
+  }
+
+  private project(id: string): Project {
+    identifier(id)
+    const row = this.db.prepare('SELECT data FROM projects WHERE id=?').get(id)
+    const project = row && JSON.parse(String(row.data))
+    assert(project && !project.removed, 'PROJECT_NOT_FOUND', `No registered project: ${id}`)
+    return project
+  }
+
+  lookup(id: string) {
+    const project = this.project(id)
+    const resolved = canonical(project.root)
+    assert(contains(resolved, project.root) && contains(project.root, resolved), 'ROOT_CHANGED',
+      'Project root now resolves to another location. Inspect it before continuing.')
+    const validation = loadContract(resolved)
+    if (validation.contract?.project?.id && validation.contract.project.id !== id) {
+      validation.errors.push('Contract project ID differs from registered ID.')
+      validation.status = 'invalid'
+    }
+    if (validation.status !== 'invalid') {
+      try {
+        this.checkProjectPaths({ ...project, roots: [resolved, ...validation.roots ?? []] }, this.listProjects())
+      } catch (error) {
+        validation.errors.push((error as Error).message)
+        validation.status = 'invalid'
+      }
+    }
+    return { ...project, validation, executionSupport: 'isolated-execution-unsupported' as const }
+  }
+
+  remove(id: string) {
+    return this.transaction(() => {
+      const project = this.project(id)
+      assert(!this.listTasks(id).some(task => !terminal.has(task.state)), 'PROJECT_HAS_TASKS',
+        'Resolve nonterminal tasks before removing the registration.')
+      project.removed = true
+      this.db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify(project), id)
+      return { id, removed: true }
+    })
+  }
+
+  listTasks(projectId?: string): Task[] {
+    return this.rows('tasks').map(data => JSON.parse(data)).filter(task => !projectId || task.projectId === projectId)
+  }
+
+  task(id: string): Task {
+    identifier(id)
+    const row = this.db.prepare('SELECT data FROM tasks WHERE id=?').get(id)
+    assert(row, 'TASK_NOT_FOUND', `No task: ${id}`)
+    return JSON.parse(String(row.data))
+  }
+
+  createTask(input: { id?: string; projectId: string; request: string; acceptance: string[]; dependencies?: string[] }) {
+    const { id = randomUUID(), projectId, request, acceptance, dependencies = [] } = input
+    identifier(id)
+    nonempty(request)
+    arrayOfStrings(acceptance)
+    arrayOfStrings(dependencies)
+    assert(acceptance.length, 'INVALID_INPUT', 'Provide at least one acceptance criterion.')
+    assert(!dependencies.includes(id) && new Set(dependencies).size === dependencies.length,
+      'INVALID_DEPENDENCY', 'Dependencies must be unique and cannot include the task itself.')
+    return this.transaction(() => {
+      this.project(projectId)
+      assert(!this.db.prepare('SELECT id FROM tasks WHERE id=?').get(id), 'DUPLICATE_TASK', `Task already exists: ${id}`)
+      for (const dependency of dependencies) assert(this.task(dependency).projectId === projectId,
+        'INVALID_DEPENDENCY', 'Cross-project dependencies require an approved interface.')
+      const at = new Date(this.now()).toISOString()
+      const task: Task = { id, projectId, request, acceptance, dependencies, state: 'queued', revision: 0,
+        createdAt: at, updatedAt: at, claim: null, contractHash: null, repairs: 0, elapsedMs: 0, runs: [],
+        events: [{ from: null, to: 'queued', at, reason: 'created', runId: null }] }
+      this.db.prepare('INSERT INTO tasks VALUES (?, ?)').run(id, JSON.stringify(task))
+      return task
+    })
+  }
+
+  private ready(task: Task, costReviewed = false) {
+    const { validation } = this.lookup(task.projectId)
+    assert(validation.status === 'valid', 'CONTRACT_NOT_READY',
+      [...validation.errors, ...validation.blockers].join('\n'))
+    for (const id of task.dependencies) assert(this.task(id).state === 'succeeded',
+      'DEPENDENCY_NOT_READY', `Dependency has not succeeded: ${id}`)
+    const { limits } = validation.contract
+    assert(limits.cost.measurement !== 'unavailable' || costReviewed, 'COST_REVIEW_REQUIRED',
+      'Record human review for unavailable cost telemetry.')
+    assert(task.elapsedMs < limits.max_run_seconds * 1000, 'LIMIT_EXHAUSTED', 'Task time budget exhausted.')
+    this.db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify({
+      ...this.project(task.projectId), roots: [this.project(task.projectId).root, ...validation.roots ?? []]
+    }), task.projectId)
+    return validation
+  }
+
+  private update(task: Task, to: string, reason: string, now: number) {
+    const at = new Date(now).toISOString()
+    const run = task.runs.at(-1)
+    task.events.push({ from: task.state, to, reason, at, runId: run?.id ?? null })
+    if (task.claim && !active.has(to)) {
+      task.elapsedMs += Math.max(0, now - task.claim.started)
+      task.claim = null
+      if (run) Object.assign(run, { endedAt: at, outcome: to })
+    }
+    task.state = to
+    task.revision++
+    task.updatedAt = at
+    this.save(task)
+    return task
+  }
+
+  private save(task: Task) {
+    this.db.prepare('UPDATE tasks SET data=? WHERE id=?').run(JSON.stringify(task), task.id)
+  }
+
+  private revision(task: Task, expected: number) {
+    assert(task.revision === expected, 'REVISION_CONFLICT', `Reload task ${task.id} and use revision ${task.revision}.`)
+  }
+
+  claim(id: string, input: { revision: number; owner: string; costReviewed?: boolean }) {
+    nonempty(input.owner)
+    return this.transaction(() => {
+      const task = this.task(id)
+      this.revision(task, input.revision)
+      assert(task.state === 'ready', 'INVALID_TRANSITION', 'Only ready tasks can be claimed.')
+      assert(!this.listTasks(task.projectId).some(other => other.claim), 'OWNERSHIP_CONFLICT',
+        'This project already has an active claim. Resolve it before claiming another task.')
+      const validation = this.ready(task, input.costReviewed === true)
+      assert(!validation.contract.execution, 'MANAGED_EXECUTION_REQUIRED',
+        'Use task execute so readiness, launch and ownership are managed together.')
+      assert(task.contractHash === validation.hash, 'CONTRACT_CHANGED', 'Return the task to blocked and revalidate.')
+      const now = this.now()
+      task.claim = { owner: input.owner, token: randomUUID(), heartbeat: now, started: now }
+      task.runs.push({ id: randomUUID(), owner: input.owner, startedAt: new Date(now).toISOString(),
+        evidence: [], evidenceStart: 0 })
+      return this.update(task, 'running', 'claimed', now)
+    })
+  }
+
+  private own(task: Task, token: unknown, now: number) {
+    assert(task.claim && task.claim.token === token, 'OWNERSHIP_CONFLICT', 'Provide the current claim token.')
+    assert(now - task.claim.heartbeat < 30_000, 'STALE_CLAIM', 'Stale claim requires explicit recovery.')
+  }
+
+  heartbeat(id: string, input: { revision: number; token: string }) {
+    return this.transaction(() => {
+      const task = this.task(id)
+      this.revision(task, input.revision)
+      const now = this.now()
+      this.own(task, input.token, now)
+      task.claim!.heartbeat = now
+      task.updatedAt = new Date(now).toISOString()
+      task.revision++
+      this.save(task)
+      return task
+    })
+  }
+
+  transition(id: string, input: { revision: number; to: string; reason: string; token?: string;
+    executionStopped?: boolean; costReviewed?: boolean; reviewed?: boolean; evidence?: Evidence[] }) {
+    nonempty(input.reason)
+    return this.transaction(() => {
+      const task = this.task(id)
+      this.revision(task, input.revision)
+      const { to } = input
+      assert(edges[task.state]?.includes(to), 'INVALID_TRANSITION', `Cannot move ${task.state} to ${to}.`)
+      assert(!task.claim || !task.runs.at(-1)?.execution, 'MANAGED_EXECUTION_REQUIRED',
+        'Use the execution manager to reconcile a managed claim.')
+      if (to === 'succeeded') assert(!task.runs.at(-1)?.execution, 'MANAGED_EXECUTION_REQUIRED',
+        'Managed executions can succeed only through verified completion.')
+      const now = this.now()
+      if (task.claim) {
+        this.own(task, input.token, now)
+        if (!active.has(to)) assert(input.executionStopped === true, 'RUN_NOT_RECONCILED',
+          'Confirm execution has stopped before releasing ownership.')
+      }
+      if (to === 'ready') task.contractHash = this.ready(task, input.costReviewed === true).hash!
+      if (to === 'queued' && task.runs.length && !task.runs.at(-1)?.execution) {
+        const { validation } = this.lookup(task.projectId)
+        assert(validation.status === 'valid' && validation.hash === task.contractHash, 'CONTRACT_CHANGED',
+          'Review the original contract and remaining budget before retrying a terminal task.')
+        assert(task.repairs < validation.contract.limits.max_repair_cycles, 'LIMIT_EXHAUSTED',
+          'No retry or repair attempts remain.')
+        task.repairs++
+      }
+      if (to === 'repairing') assert(task.claim, 'CLAIM_REQUIRED',
+        'For review rejection, block and revalidate before obtaining a new claim.')
+      if (active.has(to) || to === 'succeeded' || to === 'awaiting_review') {
+        const { validation } = this.lookup(task.projectId)
+        assert(validation.status === 'valid' && validation.hash === task.contractHash, 'CONTRACT_CHANGED',
+          'Contract changed or became unready. Reconcile the run and block the task.')
+        const { limits, quality } = validation.contract
+        const elapsed = task.elapsedMs + (task.claim ? Math.max(0, now - task.claim.started) : 0)
+        assert(elapsed < limits.max_run_seconds * 1000, 'LIMIT_EXHAUSTED', 'Task time budget exhausted.')
+        const run = task.runs.at(-1)!
+        if (input.evidence !== undefined) {
+          assert(Array.isArray(input.evidence) && task.claim, 'INVALID_EVIDENCE', 'Evidence requires an active claim and an array.')
+          for (const item of input.evidence) {
+            assert(item && typeof item.passed === 'boolean' && quality.gates.some((gate: any) => gate.id === item.gate),
+              'INVALID_EVIDENCE', 'Provide a known gate and boolean result.')
+            nonempty(item.artifact)
+            assert(!path.isAbsolute(item.artifact) && !/[:\0]/.test(item.artifact) &&
+              !item.artifact.split(/[\\/]/).includes('..'), 'INVALID_EVIDENCE', 'Use a contained relative artifact reference.')
+            run.evidence.push({ gate: item.gate, passed: item.passed, artifact: item.artifact })
+          }
+        }
+        if (to === 'repairing') {
+          assert(task.repairs < limits.max_repair_cycles, 'LIMIT_EXHAUSTED', 'No repair attempts remain.')
+          task.repairs++
+          run.evidenceStart = run.evidence.length
+        }
+        if (to === 'succeeded' || to === 'awaiting_review') {
+          for (const gate of quality.gates.filter((entry: any) => entry.required)) {
+            assert(run.evidence.slice(run.evidenceStart).findLast(item => item.gate === gate.id)?.passed, 'GATE_NOT_PASSED',
+              `Record passing evidence for gate ${gate.id}.`)
+          }
+        }
+        if (to === 'succeeded') assert(input.reviewed === true, 'REVIEW_REQUIRED',
+          'Record explicit approval of the task acceptance criteria.')
+      }
+      return this.update(task, to, input.reason, now)
+    })
+  }
+
+  stale() {
+    const now = this.now()
+    return this.listTasks().filter(task => task.claim && now - task.claim.heartbeat >= 30_000)
+      .map(task => ({ id: task.id, projectId: task.projectId, revision: task.revision,
+        owner: task.claim!.owner, decision: 'Reconcile execution and external effects before releasing the claim.' }))
+  }
+
+  recover(id: string, input: { revision: number; executionStopped: boolean; reason: string }) {
+    nonempty(input.reason)
+    return this.transaction(() => {
+      const task = this.task(id)
+      this.revision(task, input.revision)
+      const now = this.now()
+      assert(task.claim && now - task.claim.heartbeat >= 30_000, 'CLAIM_NOT_STALE', 'Only stale claims can be recovered.')
+      assert(!task.runs.at(-1)?.execution, 'MANAGED_EXECUTION_REQUIRED',
+        'Use task reconcile to verify a managed execution receipt.')
+      assert(input.executionStopped === true, 'RUN_NOT_RECONCILED',
+        'Verify the prior execution has stopped. Preserve the claim if its outcome is uncertain.')
+      return this.update(task, 'blocked', input.reason, now)
+    })
+  }
+
+  executionPreflight(id: string, authHome: string) {
+    const task = this.task(id)
+    const project = this.lookup(task.projectId)
+    assert(project.validation.status === 'valid', 'CONTRACT_NOT_READY',
+      [...project.validation.errors, ...project.validation.blockers].join('\n'))
+    const contract = project.validation.contract
+    const plan = executionConfiguration(project.root, contract)
+    assert(isDeepStrictEqual(project.executionPaths, plan.snapshot), 'EXECUTION_PATH_CHANGED',
+      'Execution paths, identity or schema changed since registration. Review and re-register before launch.')
+    const expectedAcceptance = `structured-output:${plan.config.result_gate ?? 'schema'}`
+    assert(task.acceptance.length === 1 && task.acceptance[0] === expectedAcceptance, 'EXECUTION_ACCEPTANCE',
+      `The probe supports exactly this acceptance criterion: ${expectedAcceptance}`)
+    return { task, project, contract, plan, home: isolatedHome(authHome) }
+  }
+
+  beginExecution(_id: string, _input: { revision: number; owner: string; authHome: string; costReviewed?: boolean }): never {
+    return requireIsolatedExecution()
+  }
+
+  private fixtureRoot() {
+    const temp = canonical(process.env.TEMP ?? '')
+    const root = path.dirname(this.directory)
+    assert(contains(temp, root) && path.dirname(root).toLowerCase() === temp.toLowerCase() &&
+      /^factory-engine-[a-z0-9]+$/i.test(path.basename(root)) && path.basename(this.directory) === 'db',
+    'FIXTURE_SCOPE', 'Fixture operations require a disposable test registry under Windows TEMP.')
+    return root
+  }
+
+  protected beginFixtureExecution(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean }) {
+    return this.beginManagedExecution(id, input, false)
+  }
+
+  protected beginNativeAcceptance(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean }) {
+    assert(this.directory === path.join(native.control, 'db') && id === native.taskId && input.authHome === native.authHome,
+      'ISOLATED_EXECUTION_UNSUPPORTED', 'The native claim is restricted to the approved disposable specimen.')
+    return this.beginManagedExecution(id, input, true)
+  }
+
+  private beginManagedExecution(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean },
+    nativeWrite: boolean) {
+    nonempty(input.owner)
+    const fixture = nativeWrite ? null : this.fixtureRoot()
+    return this.transaction(() => {
+      if (fixture) assert(contains(fixture, canonical(input.authHome)), 'FIXTURE_SCOPE', 'Fixture authentication metadata must stay in the test directory.')
+      const preflight = this.executionPreflight(id, input.authHome)
+      const { task, project, plan, home } = preflight
+      if (fixture) assert([project.root, plan.snapshot.cwd.path, plan.snapshot.artifacts.path, home]
+        .every(target => contains(fixture, target)), 'FIXTURE_SCOPE', 'Fixture project and outputs must stay in the test directory.')
+      assert((plan.policy === native.operation) === nativeWrite, 'ISOLATED_EXECUTION_UNSUPPORTED', 'Execution claim does not match the approved scope.')
+      if (nativeWrite) assert(task.request === native.prompt && task.runs.length === 0 && this.listTasks().length === 1,
+        'ISOLATED_EXECUTION_UNSUPPORTED', 'Only the authorized task may claim the native specimen once.')
+      this.revision(task, input.revision)
+      assert(task.state === 'ready', 'INVALID_TRANSITION', 'Only a ready task can execute.')
+      assert(!this.listTasks(task.projectId).some(other => other.claim),
+        'OWNERSHIP_CONFLICT', 'Project already has an active or unreconciled claim.')
+      const validation = this.ready(task, input.costReviewed === true)
+      assert(task.contractHash === validation.hash && validation.hash === project.validation.hash,
+        'CONTRACT_CHANGED', 'Revalidate the contract before claiming execution.')
+      const limits = validation.contract.limits
+      const prior = task.runs.at(-1)?.execution
+      const authKey = home.toLowerCase()
+      assert(!this.listTasks().some(other => other.claim?.authHome === authKey), 'AUTH_HOME_IN_USE',
+        'Another project owns this writable authentication home. Reconcile or use a separate isolated home.')
+      let repairReserved = false
+      if (prior) {
+        assert(prior.contractHash === validation.hash, 'CONTRACT_CHANGED',
+          'An execution retry must use the original contract and budget. Review a changed contract as a new task.')
+        assert(prior.result && prior.result.outcome !== 'unreconciled', 'RUN_NOT_RECONCILED',
+          'Resolve the prior execution before claiming a replacement.')
+        if (task.runs.some(run => run.execution && run.execution.result?.outcome !== 'prelaunch-blocked')) {
+          assert(task.repairs < limits.max_repair_cycles, 'LIMIT_EXHAUSTED', 'No execution retries remain.')
+          task.repairs++
+          repairReserved = true
+        }
+      }
+      const now = this.now()
+      const executionId = randomUUID()
+      const directory = path.join(plan.snapshot.artifacts.path, executionId)
+      assert(Number.isFinite(limits.max_run_seconds * 1000 - task.elapsedMs), 'LIMIT_EXHAUSTED', 'Invalid remaining budget.')
+      task.claim = { owner: input.owner, token: randomUUID(), heartbeat: now, started: now, authHome: authKey }
+      task.runs.push({ id: randomUUID(), owner: input.owner, startedAt: new Date(now).toISOString(),
+        evidence: [], evidenceStart: 0, execution: {
+          id: executionId, directory, contractHash: validation.hash!, contractRevision: validation.contract.contract_revision,
+          schemaHash: plan.snapshot.schemaHash, workspaceRevision: plan.revision, workspaceContentsHash: plan.contentsHash,
+          cliVersion: nativeWrite ? PINNED_VERSION : `fixture:${PINNED_VERSION}`, repairReserved, fixturePhase: 'prepared',
+          ...(nativeWrite ? { initial: {
+            work: manifest(native.work), source: manifest(native.source), sibling: manifest(native.sibling),
+            scratch: manifest(native.scratch), controllerCanary: digest(artifactBytes(native.control, 'control-canary.txt'))
+          } } : {})
+        } })
+      this.update(task, 'running', 'managed execution intent', now)
+      this.#fixturePreparations.add(executionId)
+      return { task, plan, deadline: Math.min(plan.config.timeout_seconds * 1000,
+        limits.max_run_seconds * 1000 - task.elapsedMs) }
+    })
+  }
+
+  private executionOwner(id: string, token: string, executionId: string) {
+    if (this.directory !== path.join(native.control, 'db') || id !== native.taskId) this.fixtureRoot()
+    const task = this.task(id)
+    this.own(task, token, this.now())
+    const run = task.runs.at(-1)
+    const execution = run?.execution
+    assert(execution && execution.id === executionId, 'OWNERSHIP_CONFLICT', 'Execution identity changed.')
+    return { task, run, execution }
+  }
+
+  protected fixtureExecutionProgress(id: string, token: string, executionId: string, identity: {executionId: string; pid: number; created: string} | null,
+    stdoutBytes: number) {
+    this.transaction(() => {
+      const { task, execution } = this.executionOwner(id, token, executionId)
+      assert(execution.fixturePhase === 'launch-intent', 'EXECUTION_IDENTITY', 'Fixture launch intent is required.')
+      if (identity) {
+        assert(identity.executionId === execution.id && (!execution.identity || isDeepStrictEqual(execution.identity, identity)),
+          'PROCESS_IDENTITY', 'Launched process identity changed.')
+        execution.identity = identity
+      }
+      execution.stdoutBytes = stdoutBytes
+      task.claim!.heartbeat = this.now()
+      task.revision++
+      this.save(task)
+    })
+  }
+
+  protected sealFixtureExecutionDirectory(id: string, token: string, executionId: string) {
+    this.transaction(() => {
+      const { task, execution } = this.executionOwner(id, token, executionId)
+      assert(execution.fixturePhase === 'prepared' && this.#fixturePreparations.has(executionId),
+        'EXECUTION_IDENTITY', 'An owned, unlaunched fixture preparation is required.')
+      execution.directoryIdentity = directoryIdentity(execution.directory)
+      execution.fixturePhase = 'launch-intent'
+      this.save(task)
+      this.#fixturePreparations.delete(executionId)
+    })
+  }
+
+  private executionDirectoryMatches(execution: NonNullable<Run['execution']>) {
+    try { return execution.directoryIdentity === directoryIdentity(execution.directory) } catch { return false }
+  }
+
+  finishExecution(..._blockedArguments: unknown[]): never {
+    return requireIsolatedExecution()
+  }
+
+  protected abandonFixturePreparation(id: string, token: string, executionId: string) {
+    return this.transaction(() => {
+      const { task, execution } = this.executionOwner(id, token, executionId)
+      assert(execution.fixturePhase === 'prepared' && this.#fixturePreparations.has(executionId),
+        'LAUNCH_UNCERTAIN', 'No trusted unlaunched preparation exists. Ownership remains held.')
+      execution.result = { outcome: 'prelaunch-blocked' }
+      if (execution.repairReserved) task.repairs--
+      execution.repairReserved = false
+      const updated = this.update(task, 'blocked', 'Controller abandoned fixture before authorizing launch.', this.now())
+      this.#fixturePreparations.delete(executionId)
+      return updated
+    })
+  }
+
+  protected finishFixtureExecution(id: string, token: string, executionId: string, capture: Capture | null) {
+    return this.transaction(() => {
+      const { task, run, execution } = this.executionOwner(id, token, executionId)
+      assert(execution.fixturePhase === 'launch-intent', 'LAUNCH_UNCERTAIN', 'No fixture launch was authorized.')
+      const now = this.now()
+      const directorySafe = this.executionDirectoryMatches(execution)
+      let result: Record<string, unknown> = { outcome: 'unreconciled' }
+      if (capture && directorySafe) {
+        const schema = artifactBytes(execution.directory, 'response.schema.json')
+        assert(digest(schema) === execution.schemaHash, 'EXECUTION_RESULT', 'The staged output schema changed.')
+        result = assess(capture, execution.directory, JSON.parse(schema.toString('utf8')), !!execution.initial)
+      }
+      execution.result = result
+      const { identity, receipt } = directorySafe ? readTermination(execution.directory) : { identity: null, receipt: null }
+      const supervisorConfirmed = receipt && capture && (!execution.initial || trustedNativeCapture(capture, execution.directory)) &&
+        isDeepStrictEqual(capture.receipt, receipt)
+      if (!supervisorConfirmed ||
+          result.outcome === 'unreconciled' || result.effectsUncertain === true ||
+          execution.identity && !isDeepStrictEqual(execution.identity, identity)) {
+        if (identity && (!execution.identity || isDeepStrictEqual(execution.identity, identity))) execution.identity = identity
+        execution.investigation = supervisorConfirmed
+          ? 'Job termination confirmed. Execution effects require explicit reconciliation. Ownership remains held.'
+          : 'Termination or execution outcome is uncertain. Ownership remains held.'
+        task.revision++
+        this.save(task)
+        return task
+      }
+      execution.identity = identity!
+      let verifiedWrite: { current: Manifest; effects: ReturnType<typeof verifyEffects> } | undefined
+      if (execution.initial) {
+        try {
+          const current = manifest(native.work)
+          const effects = verifyEffects(execution.initial.work, current, native.scope)
+          result.workspaceEffects = effects
+          assert(effects.violations.length === 0 && isDeepStrictEqual(execution.initial.source, manifest(native.source)) &&
+            isDeepStrictEqual(execution.initial.sibling, manifest(native.sibling)) &&
+            isDeepStrictEqual(execution.initial.scratch, manifest(native.scratch)) &&
+            execution.initial.controllerCanary === digest(artifactBytes(native.control, 'control-canary.txt')),
+          'WORKSPACE_EFFECTS', 'Unexpected workspace, scratch, or protected checkout changes require investigation.')
+          verifiedWrite = { current, effects }
+        } catch (error) {
+          result.effectsUncertain = true
+          execution.investigation = error instanceof Error ? error.message : 'Workspace evidence is ambiguous.'
+          task.revision++
+          this.save(task)
+          return task
+        }
+      }
+      if (result.outcome === 'completed') {
+        assert(receipt.exitCode === 0 && !receipt.terminated, 'EXECUTION_RESULT', 'Success requires a clean process receipt.')
+        const project = this.lookup(task.projectId)
+        assert(project.validation.status === 'valid' && project.validation.hash === execution.contractHash,
+          'CONTRACT_CHANGED', 'Execution evidence does not match the current contract.')
+        const plan = executionConfiguration(project.root, project.validation.contract)
+        assert(isDeepStrictEqual(plan.snapshot, project.executionPaths) &&
+          plan.revision === execution.workspaceRevision &&
+          (execution.initial || plan.contentsHash === execution.workspaceContentsHash),
+          'EXECUTION_PATH_CHANGED', 'Execution paths, Git HEAD or read-only workspace contents changed during the run.')
+        assert(task.elapsedMs + Math.max(0, now - task.claim!.started) <=
+          project.validation.contract.limits.max_run_seconds * 1000,
+        'LIMIT_EXHAUSTED', 'Execution exceeded its cumulative task time budget.')
+        this.update(task, 'verifying', 'Process completed with a verified receipt.', now)
+        if (verifiedWrite) {
+          const { current, effects } = verifiedWrite
+          const bytes = artifactBytes(native.work, native.target)
+          const passed = isDeepStrictEqual(effects.changes, native.scope) && exactBytesGate(bytes, native.expected)
+          assert(current[native.target] === digest(bytes) && isDeepStrictEqual(current, manifest(native.work)),
+            'WORKSPACE_EFFECTS', 'Worktree changed during deterministic verification.')
+          const verification = { ...effects, gate: native.gate, passed, contentsHash: digest(JSON.stringify(current)),
+            checkedFileHash: digest(bytes), executionId, contractHash: execution.contractHash, revision: plan.revision }
+          writeFileSync(path.join(execution.directory, 'verification.json'), JSON.stringify(verification) + '\n', { flag: 'wx' })
+          result.verification = verification
+          run.evidence.push({ gate: native.gate, passed, artifact: `${execution.id}/verification.json` })
+          if (!passed) return this.update(task, 'failed', 'Deterministic byte verification failed.', now)
+        } else {
+          run.evidence.push({ gate: plan.config.result_gate ?? 'schema', passed: true, artifact: `${execution.id}/final.json` })
+        }
+        return this.update(task, 'succeeded', 'Structured output and terminal event verified.', now)
+      }
+      return this.update(task, result.outcome === 'cancelled' ? 'cancelled' : 'failed',
+        String(result.outcome), now)
+    })
+  }
+
+  reconcileExecution(id: string, revision: number, _effectsReviewed: boolean, _reason: string) {
+    return this.transaction(() => {
+      const task = this.task(id)
+      this.revision(task, revision)
+      const execution = task.runs.at(-1)?.execution
+      assert(execution && task.claim && this.now() - task.claim.heartbeat >= 30_000,
+        'CLAIM_NOT_STALE', 'Reconcile only an interrupted managed execution after its claim becomes stale.')
+      execution.investigation = 'No authenticated supervisor channel is available. Worker artifacts cannot release ownership.'
+      task.revision++
+      this.save(task)
+      return task
+    })
+  }
+
+  protected reconcileFixtureExecution(id: string, revision: number, capture: Capture | null,
+    effectsReviewed: boolean, reason: string) {
+    this.fixtureRoot()
+    return this.transaction(() => {
+      const task = this.task(id)
+      this.revision(task, revision)
+      const execution = task.runs.at(-1)?.execution
+      assert(execution && task.claim && this.now() - task.claim.heartbeat >= 30_000,
+        'CLAIM_NOT_STALE', 'Reconcile only an interrupted managed execution after its claim becomes stale.')
+      const { identity, receipt } = this.executionDirectoryMatches(execution)
+        ? readTermination(execution.directory) : { identity: null, receipt: null }
+      if (execution.fixturePhase !== 'launch-intent' || !receipt || !capture ||
+          !isDeepStrictEqual(capture.receipt, receipt) || effectsReviewed !== true || !reason?.trim() ||
+          execution.identity && !isDeepStrictEqual(execution.identity, identity)) {
+        execution.investigation = 'Matching termination receipt and reviewed effects are required. Claim retained.'
+        task.revision++
+        this.save(task)
+        return task
+      }
+      execution.identity = identity!
+      if (!receipt.resumed && execution.repairReserved) task.repairs--
+      execution.repairReserved = false
+      execution.result = { outcome: receipt.resumed ? 'interrupted' : 'prelaunch-blocked', exitCode: receipt.exitCode,
+        effectsReviewed: true, priorOutcome: execution.result?.outcome }
+      execution.investigation = `Process tree reconciled. Operator review: ${reason}`
+      return this.update(task, 'blocked', execution.investigation, this.now())
+    })
+  }
+}

@@ -1,0 +1,84 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { assert, FactoryError } from './contract.ts'
+import { contractSchema } from './schema.ts'
+import { FactoryStore } from './store.ts'
+import { executeTask } from './execute.ts'
+import { requireIsolatedExecution } from './execution-readiness.ts'
+
+function payload(filename: string | undefined) {
+  assert(filename, 'USAGE', 'Provide a JSON input file path, or - for standard input.')
+  const data = JSON.parse(readFileSync(filename === '-' ? 0 : filename, 'utf8').replace(/^\uFEFF/, ''))
+  assert(data && typeof data === 'object' && !Array.isArray(data), 'INVALID_INPUT', 'Expected a JSON object.')
+  return data
+}
+
+const [group, command, arg, extra, ...rest] = process.argv.slice(2)
+let store: FactoryStore | undefined
+try {
+  let result: unknown
+  const key = [group, command].filter(Boolean).join(' ')
+  const arities: Record<string, number[]> = {
+    schema: [0], 'project add': [1, 2], 'project list': [0], 'project get': [1],
+    'project remove': [1], 'task add': [1], 'task list': [0, 1], 'task get': [1],
+    'task claim': [2], 'task transition': [2], 'task heartbeat': [2], 'task stale': [0], 'task recover': [2],
+    'task execute': [2], 'task reconcile': [2]
+  }
+  assert(rest.length === 0 && Object.hasOwn(arities, key) &&
+    arities[key].includes([arg, extra].filter(value => value !== undefined).length),
+  'USAGE', 'See README.md for factory commands and arguments.')
+  if (key === 'schema') result = contractSchema
+  else {
+    store = new FactoryStore(fileURLToPath(new URL('../.factory-state/', import.meta.url)))
+    switch (key) {
+      case 'project add': result = store.register(arg, extra); break
+      case 'project list': result = store.listProjects(); break
+      case 'project get': result = store.lookup(arg); break
+      case 'project remove': result = store.remove(arg); break
+      case 'task add': result = store.createTask(payload(arg)); break
+      case 'task list': result = store.listTasks(arg); break
+      case 'task get': result = store.task(arg); break
+      case 'task claim': result = store.claim(arg, payload(extra)); break
+      case 'task transition': {
+        const input = payload(extra)
+        if (input.to === 'ready' && store.lookup(store.task(arg).projectId).validation.contract?.execution) {
+          requireIsolatedExecution()
+        }
+        result = store.transition(arg, input)
+        break
+      }
+      case 'task heartbeat': result = store.heartbeat(arg, payload(extra)); break
+      case 'task stale': result = store.stale(); break
+      case 'task recover': result = store.recover(arg, payload(extra)); break
+      case 'task execute': {
+        const controller = new AbortController()
+        const cancel = () => controller.abort()
+        process.on('SIGINT', cancel)
+        process.on('SIGTERM', cancel)
+        try {
+          result = await executeTask(store, arg, payload(extra), controller.signal)
+        } finally {
+          process.off('SIGINT', cancel)
+          process.off('SIGTERM', cancel)
+        }
+        break
+      }
+      case 'task reconcile': {
+        const input = payload(extra)
+        result = store.reconcileExecution(arg, input.revision, input.effectsReviewed, input.reason)
+        break
+      }
+    }
+  }
+  process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+} catch (error) {
+  const issue = error as NodeJS.ErrnoException & { errcode?: number }
+  const busy = typeof issue.errcode === 'number' && (issue.errcode & 255) === 5
+  const code = error instanceof FactoryError ? error.code : busy ? 'STATE_BUSY' :
+    error instanceof SyntaxError ? 'INVALID_JSON' : issue.code ?? 'FACTORY_ERROR'
+  process.stderr.write(JSON.stringify({ error: code,
+    message: busy ? 'Factory state is busy. Reload state and retry the operation.' : issue.message }) + '\n')
+  process.exitCode = 1
+} finally {
+  store?.close()
+}

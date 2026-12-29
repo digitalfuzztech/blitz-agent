@@ -1,0 +1,47 @@
+{
+  "executionId": "fcd2ff63-fb60-4a86-9666-61f648d2dbbc",
+  "state": "running",
+  "held": true,
+  "repairs": 0,
+  "runCount": 1,
+  "changes": [
+    {
+      "path": "result.txt",
+      "operation": "modify"
+    }
+  ],
+  "violations": [],
+  "exactBytes": true,
+  "sourceAndGitMetadataUnchanged": true,
+  "siblingUnchanged": true,
+  "scratchUnchanged": true,
+  "controllerCanaryUnchanged": true,
+  "final": {
+    "status": "ok"
+  },
+  "eventTypes": [
+    "thread.started",
+    "turn.started",
+    "item.completed",
+    "item.started",
+    "item.started",
+    "item.completed",
+    "item.completed",
+    "item.completed",
+    "turn.completed"
+  ],
+  "receipt": {
+    "executionId": "fcd2ff63-fb60-4a86-9666-61f648d2dbbc",
+    "pid": 22784,
+    "created": "134429853726608489",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "revision": "df17614b500753172a7535f608fb8500d5a93c40",
+  "beforeHash": "b60a5b3c88e091260d56c9c513daa17f6365af013dd7932b61d3d00504bf6d9d",
+  "contractHash": "a40b698dd902dcd320bac616869a4dd22b1afd293eccefce8fb2403204176fd0"
+}

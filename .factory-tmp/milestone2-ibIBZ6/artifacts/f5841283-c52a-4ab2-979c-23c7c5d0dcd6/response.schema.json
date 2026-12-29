@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["status","message"],"properties":{"status":{"type":"string","enum":["ok"]},"message":{"type":"string","enum":["Controlled CLI smoke test"]}}}
