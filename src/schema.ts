@@ -29,6 +29,11 @@ const execution = object({
   timeout_seconds: integer(1, 300), schema_file: string, result_gate: nullable(string)
 })
 const status = choice('verified', 'unconfigured', 'experimental', 'install-required', 'unknown')
+const controlledNative = object({
+  version: { const: 1 },
+  writes: array(object({ path: string, operation: choice('modify') })),
+  checks: array(object({ gate: string, path: string, sha256: string }))
+})
 
 const baseSchema = object({
     schema_version: { const: 1 },
@@ -85,7 +90,7 @@ export const contractSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'Factory project contract v1',
   ...baseSchema,
-  properties: { ...baseSchema.properties, execution }
+  properties: { ...baseSchema.properties, execution, controlled_native: controlledNative }
 }
 
 // Evaluates the JSON Schema keywords used by contractSchema.

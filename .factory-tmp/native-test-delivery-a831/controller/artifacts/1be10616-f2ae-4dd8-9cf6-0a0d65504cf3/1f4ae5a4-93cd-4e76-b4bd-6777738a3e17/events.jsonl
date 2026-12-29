@@ -1,0 +1,11 @@
+{"type":"thread.started"}
+{"type":"turn.started"}
+{"type":"item.completed"}
+{"type":"item.completed","itemType":"tool_call","toolName":"collaborationspawn_agent"}
+{"type":"item.started","itemType":"tool_call","toolName":"exec"}
+{"type":"item.started","itemType":"command_execution"}
+{"type":"item.completed","itemType":"command_execution"}
+{"type":"item.completed","itemType":"tool_call","toolName":"exec"}
+{"type":"item.completed","itemType":"tool_call","toolName":"collaborationlist_agents"}
+{"type":"item.completed"}
+{"type":"turn.completed"}

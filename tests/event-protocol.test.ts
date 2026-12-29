@@ -14,7 +14,7 @@ const command = (type = 'item.completed') => event(type, { id: 'item_2', type: '
 const change = event('item.completed', { id: 'item_3', type: 'file_change', changes: [{ path: 'result.txt', kind: 'update' }], status: 'completed' })
 const raw = (tool: string) => event('item.completed', { id: 'item_4', type: 'tool_call', tool, arguments: 'private arguments' })
 
-function evaluate(t: any, items: object[], writable = true, override: Partial<Capture> = {}) {
+function evaluate(t: any, items: object[], writable = true, override: Partial<Capture> = {}, planning?: { specialists: 0 | 1 }) {
   const { base } = fixture(t)
   writeFileSync(path.join(base, 'final.json'), '{"status":"ok"}')
   const records = [
@@ -31,7 +31,7 @@ function evaluate(t: any, items: object[], writable = true, override: Partial<Ca
     elapsedMs: 10, identity, receipt: { ...identity, version: 2, activeProcesses: 0, exitCode: 0,
       terminated: false, resumed: true, reason: 'exited' }, ...override
   }
-  const result = assess(capture, base, schema, writable)
+  const result = assess(capture, base, schema, writable, planning)
   return {result, log: readFileSync(path.join(base, 'events.jsonl'), 'utf8')}
 }
 
@@ -78,4 +78,33 @@ test('missing receipt, overflow and unsuccessful supervisor remain failures', t 
   assert.equal(evaluate(t, [started(), command(), ended()], true, { receipt: null }).result.outcome, 'unreconciled')
   assert.equal(evaluate(t, [started(), command(), ended()], true, { overflow: true }).result.outcome, 'overflow')
   assert.equal(evaluate(t, [started(), command(), ended()], true, { supervisorExit: 1 }).result.outcome, 'process-failed')
+})
+
+test('raw native collaboration records from the live planning shape cannot certify a specialist', t => {
+  const { result, log } = evaluate(t, [raw('collaborationspawn_agent'), started(),
+    command('item.started'), command(), ended(), raw('collaborationlist_agents')], false, {}, { specialists: 1 })
+  assert.equal(result.outcome, 'unexpected-events')
+  assert.equal(result.terminalCompleted, true)
+  assert.equal(result.finalMatchesEvent, true)
+  assert.equal(result.effectsUncertain, true)
+  assert.deepEqual(result.delegation, { spawned: 0, completed: 0, pending: 0 })
+  assert.doesNotMatch(log, /private|agent_message|aggregated_output/)
+})
+
+test('typed native collaboration pairs can certify one specialist without persisting payloads', t => {
+  const parent = '11111111-2222-3333-4444-555555555555'
+  const child = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const collaboration = (phase: 'started' | 'completed', tool: string) => event(`item.${phase}`, {
+    type: 'collab_tool_call', id: tool, tool, sender_thread_id: parent, receiver_thread_ids: [child],
+    status: phase === 'started' ? 'in_progress' : 'completed',
+    prompt: 'private specialist brief',
+    agents_states: { [child]: { status: 'completed', message: 'private specialist answer' } }
+  })
+  const records = [collaboration('started', 'spawn_agent'), collaboration('completed', 'spawn_agent'),
+    collaboration('started', 'wait'), collaboration('completed', 'wait')]
+  const { result, log } = evaluate(t, records, false, {}, { specialists: 1 })
+  assert.equal(result.outcome, 'completed')
+  assert.deepEqual(result.delegation, { spawned: 1, completed: 1, pending: 0 })
+  assert.doesNotMatch(log, /private|agent_message|eeeeeeee/)
+  assert.equal(evaluate(t, records, true).result.outcome, 'unexpected-events')
 })

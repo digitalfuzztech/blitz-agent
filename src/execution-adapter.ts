@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { assert, canonical, contains } from './contract.ts'
 import { checkSchema } from './schema.ts'
 import { requireIsolatedExecution } from './execution-policy.ts'
+import { delegationEvidence } from './delegation-evidence.ts'
 
 export const PINNED_CLI = String.raw`C:\Users\Aashish Risal\AppData\Local\JetBrains\PhpStorm2026.2\acp-agents\codex-acp\2.18.0\node_modules\.bin\codex.cmd`
 export const PINNED_VERSION = '0.180.0'
@@ -156,7 +157,8 @@ export async function supervise(..._blockedArguments: unknown[]): Promise<never>
 }
 
 // Persist event metadata, never model messages, tool arguments or raw stderr.
-export function assess(capture: Capture, directory: string, schema: any, writable = false) {
+export function assess(capture: Capture, directory: string, schema: any, writable = false,
+  planning?: { specialists: 0 | 1 }) {
   const events: Record<string, unknown>[] = []
   let malformed = false
   let unexpected = false
@@ -173,7 +175,9 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   const execEnvelopes = new Map<string, { completedLocalItem: boolean }>()
   const seenExecIds = new Set<string>()
   const localTools = new Set(['apply_patch', 'shell_command', 'exec_command', 'local_shell', 'write_stdin'])
-  const itemTypes = writable ? ['agent_message', 'reasoning', 'command_execution', 'file_change', 'todo_list'] : ['agent_message', 'reasoning']
+  const itemTypes = ['agent_message', 'reasoning',
+    ...(writable || planning ? ['command_execution', 'todo_list'] : []), ...(writable ? ['file_change'] : [])]
+  const delegates = delegationEvidence(planning?.specialists ?? 0)
   const safeName = (value: unknown) => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,95}$/.test(value)
     ? value : 'unrecognized'
   function rejectItem(type: string, tool?: string) {
@@ -204,7 +208,9 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
       const toolName = type === 'tool_call' ? safeName(event.item?.tool) :
         type === 'function_call_output' ? safeName(event.item?.name) : undefined
       if (isItem) {
-        if (writable && type === 'tool_call' && toolName === 'exec') {
+        if (type === 'collab_tool_call' && planning) {
+          if (!delegates.accept(event, sessionId)) rejectItem(itemType, safeName(event.item?.tool))
+        } else if ((writable || planning) && type === 'tool_call' && toolName === 'exec') {
           const id = event.item?.id
           if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) rejectItem(itemType, toolName)
           else if (event.type === 'item.started' && !seenExecIds.has(id) && execEnvelopes.size === 0) {
@@ -214,7 +220,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
             if (!execEnvelopes.get(id)!.completedLocalItem) rejectItem(itemType, toolName)
             execEnvelopes.delete(id)
           } else rejectItem(itemType, toolName)
-        } else if (writable && type === 'tool_call' && toolName && localTools.has(toolName) &&
+        } else if ((writable || planning && toolName !== 'apply_patch') && type === 'tool_call' && toolName && localTools.has(toolName) &&
                    event.type === 'item.completed') {
           // The pinned protocol can emit a named raw local-tool completion
           // when no richer typed event exists. Native MXC and independent
@@ -233,6 +239,8 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     } catch { malformed = true }
   }
   if (execEnvelopes.size) rejectItem('tool_call', 'exec')
+  const delegation = delegates.summary()
+  if (delegation.pending || delegation.spawned !== delegation.completed) rejectItem('collab_tool_call')
   let final: unknown
   let finalBytes: Buffer | undefined
   let outputState = 'valid'
@@ -267,7 +275,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     supervisorExit: capture.supervisorExit, elapsedMs: capture.elapsedMs, identity: capture.identity,
     sessionId, usage, eventCount: events.length, malformed, outputState, overflow: capture.overflow,
     terminalCompleted: completed === 1 && lastType === 'turn.completed', finalMatchesEvent: matches,
-    unexpectedItemTypes: [...unexpectedItemTypes], unexpectedToolNames: [...unexpectedToolNames],
+    unexpectedItemTypes: [...unexpectedItemTypes], unexpectedToolNames: [...unexpectedToolNames], delegation,
     effectsUncertain: malformed || unexpected || ['unreconciled', 'timeout', 'overflow', 'cancelled',
       'controller-lost', 'heartbeat-lost', 'missing-final-event'].includes(outcome) ||
       (outcome === 'process-failed' && (completed !== 1 || lastType !== 'turn.completed')),

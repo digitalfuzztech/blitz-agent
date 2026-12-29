@@ -8,6 +8,11 @@ import { assert } from './contract.ts'
 import { digest, directoryIdentity, readTermination, verifyPinnedFiles } from './execution-adapter.ts'
 import type { Capture, ProcessIdentity } from './execution-adapter.ts'
 import * as native from './native-acceptance-policy.ts'
+import pathWin from 'node:path/win32'
+import { canonical } from './contract.ts'
+import { isolatedHome } from './execution-adapter.ts'
+import { controllerDb, controlledLayout } from './controlled-policy.ts'
+import { loadContract } from './contract.ts'
 
 const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
 const max = 1024 * 1024
@@ -45,19 +50,60 @@ export async function superviseNative(directory: string, phase: 'diagnostic' | '
       writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
     } finally { database.close() }
   }
+  return superviseJob(directory, native.work, 'native-acceptance-job.ps1', 'FACTORY_NATIVE_ACCEPTANCE',
+    { phase }, deadlineMs, proof, progress)
+}
+
+export async function superviseControlled(taskId: string, directory: string, phase: 'diagnostic-read' | 'diagnostic-write' | 'plan' | 'write',
+  deadlineMs: number, progress: (identity: ProcessIdentity | null, bytes: number) => void, signal?: AbortSignal) {
+  assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
+    deadlineMs <= 300_000, 'ISOLATED_EXECUTION_UNSUPPORTED', 'A bounded native Windows run is required.')
+  verifyPinnedFiles()
+  const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
+  let task, run, spec
+  try {
+    task = JSON.parse(String(database.prepare('SELECT data FROM tasks WHERE id = ?').get(taskId)?.data ?? 'null'))
+    const project = JSON.parse(String(database.prepare('SELECT data FROM projects WHERE id = ?').get(task?.projectId ?? '')?.data ?? 'null'))
+    run = task?.runs.at(-1)?.execution
+    assert(task?.state === 'running' && task.claim?.authHome && run?.controlled && !project?.removed &&
+      run.fixturePhase === 'launch-intent' && run.controlled.phase === phase &&
+      directory === path.join(run.directory, run.controlled.phaseId) && canonical(directory) === directory &&
+      directoryIdentity(directory) === run.controlled.phaseIdentity,
+    'OWNERSHIP_CONFLICT', 'No matching persisted native phase intent.')
+    const validation = loadContract(project.root)
+    assert(validation.status === 'valid' && validation.hash === run.contractHash, 'CONTRACT_CHANGED', 'Approved native contract changed.')
+    const layout = controlledLayout(project.root, validation.contract)
+    assert(path.dirname(run.directory) === validation.contract.reporting.artifact_root,
+      'ISOLATED_EXECUTION_UNSUPPORTED', 'Launch evidence is outside the approved controller directory.')
+    spec = { phase, ...layout, home: isolatedHome(run.controlled.authHome),
+      specialists: run.controlled.specialists, targetPaths: layout.targetPaths }
+  } finally { database.close() }
+  assert(pathWin.isAbsolute(spec.home), 'AUTH_ISOLATION', 'Dedicated authentication is required.')
+  const proof = randomBytes(32).toString('hex')
+  writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
+  writeFileSync(path.join(directory, 'controller.heartbeat'), '', { flag: 'wx' })
+  return superviseJob(directory, spec.work, 'controlled-native-job.ps1', 'FACTORY_CONTROLLED_JOB',
+    spec, deadlineMs, proof, progress, signal)
+}
+
+async function superviseJob(directory: string, cwd: string, script: string, envKey: string, spec: object,
+  deadlineMs: number, proof: string, progress?: (identity: ProcessIdentity | null, bytes: number) => void,
+  signal?: AbortSignal): Promise<Capture> {
+  const identity = directoryIdentity(directory)
+  const heartbeat = path.join(directory, 'controller.heartbeat')
   const start = performance.now()
   const env: NodeJS.ProcessEnv = {}
   for (const name of ['SystemRoot', 'SystemDrive', 'LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'ProgramFiles', 'PATH']) {
     env[name] = process.env[name]
   }
   Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_NOSYSTEM: '1' })
-  env.FACTORY_NATIVE_ACCEPTANCE = JSON.stringify({
-    phase, id: path.basename(directory), controller: process.pid, deadline: Date.now() + deadlineMs, proof
+  env[envKey] = JSON.stringify({
+    ...spec, directory, id: path.basename(directory), controller: process.pid, deadline: Date.now() + deadlineMs, proof
   })
   const child = spawn(path.join(env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-File',
-      fileURLToPath(new URL('./native-acceptance-job.ps1', import.meta.url))],
-    { cwd: native.work, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      fileURLToPath(new URL(script, import.meta.url))],
+    { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   child.stdin.end()
   const chunks = { out: [] as Buffer[], err: [] as Buffer[] }
   const sizes = { out: 0, err: 0 }
@@ -79,6 +125,9 @@ export async function superviseNative(directory: string, phase: 'diagnostic' | '
   child.stdout.on('data', data => collect('out', data))
   child.stderr.on('data', data => collect('err', data))
   const timer = setTimeout(() => stop('timeout'), deadlineMs)
+  const abort = () => stop('cancelled')
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) abort()
   const pulse = setInterval(() => {
     try {
       assert(directoryIdentity(directory) === identity, 'EXECUTION_PATH_CHANGED', 'Native evidence directory changed.')
@@ -95,6 +144,7 @@ export async function superviseNative(directory: string, phase: 'diagnostic' | '
   clearTimeout(timer)
   clearTimeout(hardStop)
   clearInterval(pulse)
+  signal?.removeEventListener('abort', abort)
   const marker = `FACTORY_SUPERVISOR_COMPLETED=${proof}`
   const stderr = Buffer.concat(chunks.err).toString('utf8').split(/\r?\n/)
   const evidence = directoryIdentity(directory) === identity ? readTermination(directory) : { identity: null, receipt: null }

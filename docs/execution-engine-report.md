@@ -1,5 +1,17 @@
 # Codex Execution Engine implementation
 
+## Current Windows status
+
+Milestone 2 completed within the fixed disposable scope. Specimen `2a17c955`, execution `84b57e4a-f6dd-4166-8cdd-25e057246ef5`, persisted `succeeded` after 9,814 ms, nine validated JSONL events, zero unauthorized edits and a passing deterministic gate. Its claim was released. Specimen `2a17c954` remains an unresolved historical run.
+
+The controlled Milestone 3 workflow approves the registered contract digest, allocates one SQLite claim, runs scoped MXC diagnostics, requests a read-only structured plan, and authorizes a separate write phase only after a verified handoff. Planning may use one concurrent native specialist. The writer has delegation disabled. Exact file digests provide deterministic gates without executing changed project code on the host. Skill references can be suggested from contract metadata. Automatic installation and activation are outside this mode. The plan records a validated dependency order for a single writer turn. The controller does not independently schedule each internal work item.
+
+The fresh delivery specimen passed read-only and file-scoped-write native MXC diagnostics under Job Objects. The diagnostics verified allowed target access and denied writes to other worktree paths, plus denied access to the protected file, Git metadata, sibling, source and controller canaries. The live planner exited cleanly in 20,103 ms, with 11 valid events, a matching structured final message and an unchanged workspace. The planner reported a failed specialist start. The live event stream provided only raw `collaborationspawn_agent` and `collaborationlist_agents` records, with no typed specialist lifecycle evidence. The current evidence does not expose the spawn failure's underlying cause. The strict verifier withheld planning approval, the writer did not start, and task `delivery-policy-a831` remained `running` with the claim held and zero repairs. No model retry ran.
+
+Published sandbox semantics say native children inherit their parent’s permissions, and pinned exec source distinguishes typed collaboration events from generic raw tool attempts. The typed path is regression-tested with synthetic events. The live delegation requirement remains unverified. [Native subagent controls](https://learn.chatgpt.com/docs/agent-configuration/subagents) · [Pinned JSONL event processor](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs)
+
+## Historical validation and remediation
+
 ## Offline event-protocol compatibility repair
 
 The uploaded historical run remains **incomplete**; its saved transcript has no item subtypes and cannot be reclassified retrospectively. Its database and one-shot marker are preserved. The original parser rejected every generic `tool_call` item, including the paired Code Mode `exec` envelope emitted by the pinned release (see [0.180.0 event processor](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs)). A synthetic nine-event transcript reproduces the original rejection and passes with this repair. This is a supported compatibility defect, not proof that the missing historical subtype was necessarily that envelope.

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { assert, canonical, contains } from './contract.ts'
 import { digest, PINNED_CLI, PINNED_VERSION } from './execution-adapter.ts'
 import { operation as writeOperation, requireNativeSpecimen } from './native-acceptance-policy.ts'
+import { operation as controlledOperation, controlledLayout } from './controlled-policy.ts'
 
 function directory(value: string) {
   const resolved = canonical(value)
@@ -55,8 +56,9 @@ export function executionConfiguration(root: string, contract: any) {
   const config = contract.execution
   assert(config, 'EXECUTION_NOT_CONFIGURED', 'Add an explicit project execution configuration.')
   const writableExecution = config.sandbox === 'workspace-write'
-  if (writableExecution) requireNativeSpecimen(root, contract)
-  const operation = writableExecution ? writeOperation : 'structured-codex-probe'
+  const layout = contract.controlled_native && writableExecution ? controlledLayout(root, contract) : null
+  if (writableExecution && !layout) requireNativeSpecimen(root, contract)
+  const operation = layout ? controlledOperation : writableExecution ? writeOperation : 'structured-codex-probe'
   const binding = contract.tools.find((tool: any) => tool.id === config.tool_id)
   assert(binding?.kind === 'codex-cli' && binding.status === 'verified' && binding.version === PINNED_VERSION &&
     binding.executable_or_integration_ref === PINNED_CLI && binding.permitted_operations.includes(operation),
@@ -90,7 +92,8 @@ export function executionConfiguration(root: string, contract: any) {
     contract.security.read_roots.some((entry: string) => contains(canonical(entry, true), cwd.path)),
   'EXECUTION_PATH', 'The execution and writable roots must stay within their declared project allocations.')
   const required = contract.quality.gates.filter((gate: any) => gate.required)
-  assert(config.result_gate === null ? required.length === 0 :
+  assert(layout ? required.some((gate: any) => gate.id === config.result_gate && gate.command_ref === null) :
+    config.result_gate === null ? required.length === 0 :
     required.length === 1 && required[0].id === config.result_gate && required[0].command_ref === null,
   'EXECUTION_GATES', 'Only an explicitly bound structured-output procedure is supported by the probe adapter.')
   assert(typeof config.schema_file === 'string' && /^[a-z0-9][a-z0-9_.-]*\.json$/i.test(config.schema_file),
@@ -106,7 +109,7 @@ export function executionConfiguration(root: string, contract: any) {
   const snapshot = { source, cwd, artifacts, state, worktree, writable,
     readable: contract.security.read_roots.map((entry: string) => canonical(entry, true)),
     schemaHash: digest(schemaBytes) }
-  return { config, snapshot, schema, schemaBytes, ...workspace, policy: operation }
+  return { config, snapshot, schema, schemaBytes, ...workspace, policy: operation, layout }
 }
 
 export { requireIsolatedExecution } from './execution-policy.ts'

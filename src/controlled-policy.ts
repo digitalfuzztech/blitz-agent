@@ -1,0 +1,49 @@
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { assert, canonical } from './contract.ts'
+
+export const operation = 'controlled-native-write'
+export const disposableRoot = fileURLToPath(new URL('../.factory-tmp/', import.meta.url))
+export const controllerDb = fileURLToPath(new URL('../.factory-state/', import.meta.url))
+
+export function controlledLayout(source: string, contract: any) {
+  const base = path.dirname(source)
+  const control = path.join(base, 'controller')
+  const scratch = path.join(base, 'scratch')
+  const sibling = path.join(base, 'sibling')
+  const parent = path.join(base, 'worktrees')
+  const work = contract.execution.cwd as string
+  const policy = contract.controlled_native
+  assert(path.dirname(base) === path.resolve(disposableRoot) && /^native-test-[a-z0-9-]{4,40}$/.test(path.basename(base)) &&
+    source === path.join(base, 'source') && path.dirname(work) === parent && /^[a-z0-9-]{1,40}$/.test(path.basename(work)) &&
+    [base, source, control, scratch, sibling, parent, work].every(dir => canonical(dir) === dir) &&
+    contract.project.repository?.vcs === 'git' && contract.project.repository.remote_identity === null &&
+    contract.isolation.mode === 'worktree' && contract.isolation.worktree_parent === parent &&
+    contract.isolation.max_concurrent_runs === 1 && contract.isolation.resources.length === 0 &&
+    contract.reporting.state_root === path.join(control, 'records') &&
+    contract.reporting.artifact_root === path.join(control, 'artifacts') &&
+    contract.security.data_classification === 'synthetic' && contract.security.network_policy.loopback.ports.length === 0 &&
+    JSON.stringify([...contract.security.write_roots].sort()) ===
+      JSON.stringify([parent, contract.reporting.state_root, contract.reporting.artifact_root].sort()) &&
+    contract.commands.length === 0 && contract.tools.length === 1 && contract.limits.max_repair_cycles <= 1 &&
+    contract.limits.max_run_seconds <= 300 && !contract.reporting.external_notifications_authorized &&
+    ['disabled', 'conditional'].includes(contract.expertise.delegation.mode) &&
+    contract.expertise.delegation.max_concurrent_agents <= 2 && !contract.expertise.skills.some((skill: any) => skill.required),
+    'ISOLATED_EXECUTION_UNSUPPORTED', 'Controlled native writes require an approved synthetic local worktree and bounded contract.')
+  const targetPaths = policy.writes.map((entry: any) => entry.path as string)
+  assert(targetPaths.length > 0 && targetPaths.length <= 8 && new Set(targetPaths.map(file => file.toLowerCase())).size === targetPaths.length &&
+    targetPaths.every(file => /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(file) &&
+      !['factory.project.json', 'protected.txt', 'diagnostic.cjs'].includes(file.toLowerCase()) &&
+      !contract.instructions.project_files.includes(file) && !contract.instructions.architecture_files.includes(file) &&
+      file !== contract.execution.schema_file && existsSync(path.join(work, file)) &&
+      canonical(path.join(work, file)) === path.join(work, file)),
+    'WRITE_SCOPE', 'Approve existing ordinary worktree files, excluding instructions, metadata and protected files.')
+  const gates = contract.quality.gates.filter((gate: any) => gate.required)
+  assert(policy.checks.length === gates.length && new Set(policy.checks.map((item: any) => item.gate)).size === gates.length &&
+    policy.checks.every((item: any) => targetPaths.includes(item.path) && /^[0-9a-f]{64}$/.test(item.sha256) &&
+      gates.some((gate: any) => gate.id === item.gate)) &&
+    targetPaths.every(file => policy.checks.some((item: any) => item.path === file)) &&
+    contract.execution.result_gate !== null, 'EXECUTION_GATES', 'Every approved edit needs a deterministic SHA-256 gate.')
+  return { base, source, work, control, scratch, sibling, targetPaths }
+}

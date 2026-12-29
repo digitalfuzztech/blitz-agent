@@ -1,8 +1,19 @@
 import { requireIsolatedExecution } from './execution-policy.ts'
 import type { FactoryStore } from './store.ts'
 
-export async function executeTask(_store: FactoryStore, _id: string, _input: {
-  revision: number; owner: string; authHome: string; costReviewed?: boolean
-}, _signal?: AbortSignal): Promise<never> {
-  return requireIsolatedExecution()
+export async function executeTask(store: FactoryStore, id: string, input: {
+  revision: number; owner: string; authHome: string; costReviewed?: boolean;
+  mode?: 'controlled-native'; approvedContractHash?: string; requireSpecialist?: boolean
+}, signal?: AbortSignal) {
+  if (input.mode !== 'controlled-native' || typeof input.approvedContractHash !== 'string') return requireIsolatedExecution()
+  const task = await store.runControlled(id, { ...input, approvedContractHash: input.approvedContractHash }, signal)
+  return {
+    id: task.id, projectId: task.projectId, state: task.state, ownershipHeld: !!task.claim,
+    revision: task.revision, repairs: task.repairs, transitions: task.events,
+    executions: task.runs.map(run => {
+      const execution = run.execution
+      return { id: execution?.id, result: execution?.result, phases: execution?.controlled?.phases,
+        plan: execution?.controlled?.development, investigation: execution?.investigation, evidence: run.evidence }
+    })
+  }
 }
