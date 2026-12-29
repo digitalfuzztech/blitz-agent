@@ -1,0 +1,52 @@
+{
+  "durationMs": 1549,
+  "receipt": {
+    "executionId": "88e6f712-b20e-41fd-a356-243f081cf264",
+    "pid": 8564,
+    "created": "134430081869568093",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "browser": {
+    "product": "Edg/159.0.4402.78",
+    "consoleErrors": 0,
+    "screenshots": [
+      {
+        "file": "viewport-1.png",
+        "sha256": "8a97a9b04d1552334caf3a32cc9cb8d29c3e22030315df8bf7e21f65587e30b2",
+        "width": 1280,
+        "height": 800,
+        "content": true,
+        "interaction": true,
+        "accessible": true,
+        "layout": true
+      },
+      {
+        "file": "viewport-2.png",
+        "sha256": "63a19cc37405b340dd0cb3ffe8f542b79dd238221b02a2502cdf2aa17fcaa1e3",
+        "width": 390,
+        "height": 844,
+        "content": true,
+        "interaction": true,
+        "accessible": true,
+        "layout": true
+      }
+    ]
+  },
+  "gate": "browser",
+  "kind": "browser",
+  "required": true,
+  "projectId": "native-test-quality-b403",
+  "taskId": "quality-b403-approved-acceptance",
+  "executionId": "5dbdaac7-51d0-4d17-8412-b6e42655debe",
+  "contractHash": "63b51f81ea7829b1d296c186fce958848eecbd7cdac5c66e45d6a4f5c4401790",
+  "artifact": "5dbdaac7-51d0-4d17-8412-b6e42655debe/88e6f712-b20e-41fd-a356-243f081cf264/gate.json"
+}

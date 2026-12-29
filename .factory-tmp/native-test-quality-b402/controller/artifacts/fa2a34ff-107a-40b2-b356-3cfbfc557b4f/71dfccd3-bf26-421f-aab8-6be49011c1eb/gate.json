@@ -1,0 +1,30 @@
+{
+  "durationMs": 702,
+  "receipt": {
+    "executionId": "71dfccd3-bf26-421f-aab8-6be49011c1eb",
+    "pid": 26972,
+    "created": "134430058004454065",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "build": {
+    "file": "faq.html",
+    "sha256": "ceb100fc2b2ced34970d521e7c10583e5247973e9c85c72ffa03a5184c2df219"
+  },
+  "gate": "build",
+  "kind": "build",
+  "required": true,
+  "projectId": "native-test-quality-b402",
+  "taskId": "quality-b402-offline-fail",
+  "executionId": "fa2a34ff-107a-40b2-b356-3cfbfc557b4f",
+  "contractHash": "44446992b20b6f16340ed3e906c4bf9bd68403776c26b2f2de127ae8deaa85b7",
+  "artifact": "fa2a34ff-107a-40b2-b356-3cfbfc557b4f/71dfccd3-bf26-421f-aab8-6be49011c1eb/gate.json"
+}

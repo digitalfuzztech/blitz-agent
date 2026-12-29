@@ -419,3 +419,31 @@ test('a Git snapshot distinguishes dirty tracked and untracked content at the sa
   assert.notEqual(dirty.contentsHash, withUntracked.contentsHash)
 })
 
+
+// Mock-only checkpoint regression: substitute a verification-phase contract
+// marker AFTER registering and starting the read-only mock. No production
+// policy is changed, and the real Windows mock supervisor/SQLite transaction
+// must persist handoff evidence before returning the verifying task.
+test('managed verifying checkpoint persists evidence before returning and reopening SQLite', async t => {
+  const f = managed(t)
+  const started = f.store.beginFixture('task',
+    { revision: 1, owner: 'operator', authHome: f.isolated, costReviewed: true })
+  const execution = started.task.runs.at(-1)!.execution!
+  mkdirSync(execution.directory)
+  writeFileSync(path.join(execution.directory,'response.schema.json'),started.plan.schemaBytes)
+  f.store.seal('task',started.task.claim!.token,execution.id)
+  const mock=f.launch('success')
+  const capture=await supervise({...mock,directory:execution.directory,output:execution.directory},'',10_000)
+  const lookup=f.store.lookup.bind(f.store)
+  f.store.lookup=(id:string)=>{
+    const p=lookup(id)
+    p.validation.contract.verification={testOnlyCheckpoint:true}
+    return p
+  }
+  const result=f.store.finish('task',started.task.claim!.token,execution.id,capture)
+  assert.equal(result.state,'verifying')
+  assert.equal(result.runs.at(-1)!.evidence.length,1)
+  const persisted=f.open().task('task')
+  assert.deepEqual(persisted,result)
+  assert.equal(persisted.runs.at(-1)!.evidence[0].passed,true)
+})

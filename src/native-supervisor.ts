@@ -87,7 +87,7 @@ export async function superviseControlled(taskId: string, directory: string, pha
     spec, deadlineMs, proof, progress, signal)
 }
 
-export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number,
+export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number, expectedInputHash: string,
   progress: () => void, signal?: AbortSignal) {
   assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
     deadlineMs <= 35_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
@@ -107,7 +107,10 @@ export async function superviseQuality(taskId: string, directory: string, gateId
     const gate = qualityPolicy(loaded.contract).find(entry => entry.gate === gateId)
     assert(gate && deadlineMs <= gate.timeoutMs && path.dirname(run.directory) === loaded.contract.reporting.artifact_root,
       'QUALITY_BINDING', 'Quality gate is not covered by the registered binding.')
-    writeFileSync(path.join(directory, 'gate-input.json'), artifactBytes(layout.work, loaded.contract.verification.input), { flag: 'wx' })
+    const input = artifactBytes(layout.work, loaded.contract.verification.input)
+    assert(/^[0-9a-f]{64}$/.test(expectedInputHash) && digest(input) === expectedInputHash,
+      'WORKSPACE_EFFECTS', 'Quality input differs from the verified workspace snapshot.')
+    writeFileSync(path.join(directory, 'gate-input.json'), input, { flag: 'wx' })
     spec = { kind: gate.kind, expected: loaded.contract.verification.expected,
       viewports: loaded.contract.quality.browser_matrix.map((entry: any) => entry.viewport),
       workerHash: digest(readFileSync(new URL('./quality-worker.ts', import.meta.url))) }

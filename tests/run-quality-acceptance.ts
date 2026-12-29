@@ -10,7 +10,9 @@ import { FactoryStore } from '../src/store.ts'
 import { qualityBinding, qualityKinds } from '../src/quality-policy.ts'
 import { loadReviewedSkills } from '../src/skill-catalogue.ts'
 
-const id = 'native-test-quality-b401'
+const specimen = process.argv[3] ?? 'b401'
+assert(['b401','b402','b403'].includes(specimen), 'USAGE', 'Use the reviewed synthetic specimen ID.')
+const id = 'native-test-quality-' + specimen
 const base = path.join(disposableRoot, id)
 const source = path.join(base, 'source')
 const parent = path.join(base, 'worktrees')
@@ -22,14 +24,14 @@ const expected = { heading: 'Delivery support', action: 'Show delivery details',
 const skill = '---\nname: disclosure-label\ndescription: Use for an accessible delivery FAQ disclosure.\n---\nSet the collapsed control label to exactly Show delivery details. The label must describe the action and object.\n'
 function git(...args: string[]) {
   const executable = path.join(process.env.ProgramFiles!, 'Git', 'cmd', 'git.exe')
-  const result = spawnSync(executable, ['-c', 'core.autocrlf=false', '-c', 'core.hooksPath=NUL',
+  const result = spawnSync(executable, ['--no-optional-locks', '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=NUL',
     '-c', 'commit.gpgsign=false', ...args], { cwd: source, timeout: 10_000, encoding: 'utf8',
     env: { SystemRoot: process.env.SystemRoot, PATH: path.dirname(executable),
       GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' } })
   assert(result.status === 0, 'FIXTURE_GIT', result.stderr || 'Git fixture setup failed.')
 }
 const stage = process.argv[2]
-assert(process.argv.length === 3 && ['prepare', 'offline-fail', 'offline-pass', 'offline-exhaust-1',
+assert([3,4].includes(process.argv.length) && ['prepare', 'offline-fail', 'offline-pass', 'offline-exhaust-1',
   'offline-exhaust-2', 'offline-exhaust-3', 'approved-acceptance'].includes(stage),
   'USAGE', 'Choose a reviewed acceptance stage.')
 verifyPinnedFiles()
@@ -100,10 +102,10 @@ if (stage === 'prepare') {
   loadReviewedSkills(contract, source, work, ['disclosure-label'])
   const acceptance = stage === 'approved-acceptance'
   const data = stage === 'offline-pass' ? JSON.stringify(expected) + '\n' : readFileSync(path.join(source, 'faq.json'), 'utf8')
-  const input = { id: acceptance ? 'quality-b401-approved-acceptance' :
-    stage.startsWith('offline-exhaust-') ? 'quality-b401-budget-exhaustion' : 'quality-b401-offline-fail',
+  const input = { id: acceptance ? 'quality-'+specimen+'-approved-acceptance' :
+    stage.startsWith('offline-exhaust-') ? 'quality-'+specimen+'-budget-exhaustion' : 'quality-'+specimen+'-offline-fail',
     mode: 'controlled-native', approvedContractHash: digest(contractBytes),
-    owner: 'approved-quality-b401', authHome, costReviewed: true, requireSpecialist: acceptance,
+    owner: 'approved-quality-'+specimen, authHome, costReviewed: true, requireSpecialist: acceptance,
     request: 'Improve the delivery support FAQ in faq.json. Use the documentation for the service windows and the reviewed skill for the disclosure label. During planning, a read-only specialist can independently verify the exact standard versus priority timing while you review the renderer’s field contract and interaction criteria. Integrate the specialist findings. Only update the three text values in faq.json, then return {"status":"ok"}. Use one repair only if the managed verifier finds eligible defects.' }
   const payload = path.join(control, `${stage}-input.json`)
   writeFileSync(payload, JSON.stringify(input), { flag: 'wx' })

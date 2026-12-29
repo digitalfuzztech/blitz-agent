@@ -15,7 +15,7 @@ const command = (type = 'item.completed') => event(type, { id: 'item_2', type: '
 const change = event('item.completed', { id: 'item_3', type: 'file_change', changes: [{ path: 'result.txt', kind: 'update' }], status: 'completed' })
 const raw = (tool: string) => event('item.completed', { id: 'item_4', type: 'tool_call', tool, arguments: 'private arguments' })
 
-function evaluate(t: any, items: object[], writable = true, override: Partial<Capture> = {}, planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean }, finalValue: unknown = { status: 'ok' }, responseSchema = schema) {
+function evaluate(t: any, items: object[], writable = true, override: Partial<Capture> = {}, planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean }, finalValue: unknown = { status: 'ok' }, responseSchema = schema, controlledCodeMode = false) {
   const { base } = fixture(t)
   const finalText = JSON.stringify(finalValue)
   writeFileSync(path.join(base, 'final.json'), finalText)
@@ -33,7 +33,7 @@ function evaluate(t: any, items: object[], writable = true, override: Partial<Ca
     elapsedMs: 10, identity, receipt: { ...identity, version: 2, activeProcesses: 0, exitCode: 0,
       terminated: false, resumed: true, reason: 'exited' }, ...override
   }
-  const result = assess(capture, base, responseSchema, writable, planning)
+  const result = assess(capture, base, responseSchema, writable, planning, controlledCodeMode)
   return {result, log: readFileSync(path.join(base, 'events.jsonl'), 'utf8'), stderrLog: readFileSync(path.join(base, 'stderr.log'), 'utf8')}
 }
 
@@ -270,4 +270,58 @@ test('a832 supplied structured plan validates with proven V2 completion and orde
     skills: [], tools: ['codex'], gates: ['delivery-gate'], repairs: 1, specialist: 'required'
   }, result.delegation.completed)
   assert.deepEqual(validated.order, ['merchant-schedule', 'priority-exception'])
+})
+
+// b402's sanitized 34-event sequence. IDs and private payloads are synthetic;
+// the original persisted result is not rewritten or represented as raw replay.
+function b402Shape() {
+  const v = v2WaitTranscript()
+  const wrap = (id: string, ...records: object[]) => [started(id), ...records, ended(id)]
+  return [
+    v[0], event('item.completed', {id:'thought2',type:'reasoning'}),
+    ...wrap('exec0'), ...wrap('exec1'),
+    ...wrap('exec2', {...v[1], item:{...v[1].item,receiver_thread_ids:[]}},
+      {...v[2], item:{...v[2].item,agents_states:{[childId]:{status:'pending_init'}}}}),
+    ...wrap('exec3',command('item.started'),command()),
+    ...wrap('exec4',command('item.started'),command()),
+    ...wrap('exec5',targetWait(v[7]),targetWait(v[10],'completed')),
+    ...wrap('exec6',command('item.started'),command()),
+    ...wrap('exec7',command('item.started'),command())
+  ]
+}
+function controlled(t:any, items:object[], writable=false, planning:any=identified, override:Partial<Capture>={}) {
+  return evaluate(t,items,writable,override,planning,{status:'ok'},schema,true).result
+}
+test('b402 reconstructed 34-event shape accepts projected Code Mode metadata only on controlled native policy', t=>{
+  const items=b402Shape()
+  assert.equal(evaluate(t,items,false,{},identified).result.outcome,'unexpected-events')
+  const r=controlled(t,items)
+  assert.equal(r.eventCount,34)
+  assert.equal(r.outcome,'completed')
+  assert.deepEqual(r.delegation,{spawned:1,completed:1,pending:0})
+  assert.deepEqual(r.codeMode,{paired:8,withProjectedActivity:6,withoutProjectedActivity:2})
+})
+test('controlled metadata does not permit unknown tools or planning writes', t=>{
+  for(const item of [raw('external.apply_patch'),raw('collaborationlist_agents'),raw('mcp__unknown'),
+    event('item.completed',{type:'web_search'}),change,raw('apply_patch')])
+    assert.equal(controlled(t,[...b402Shape(),item]).outcome,'unexpected-events')
+})
+test('controlled metadata still rejects missing, duplicated or mismatched envelope ends', t=>{
+  for(const items of [[started()], [ended()], [started(),ended('wrong')], [started(),ended(),started(),ended()],
+    [started(),started('nested'),ended('nested'),ended()]])
+    assert.equal(controlled(t,[...b402Shape(),...items]).outcome,'unexpected-events')
+})
+test('controlled metadata does not replace same-child wait evidence or a terminal receipt', t=>{
+  const items=b402Shape()
+  const wrong=items.map((x:any)=>x.item?.tool==='wait'&&x.type==='item.completed'?
+    {...x,item:{...x.item,agents_states:{}}}:x)
+  assert.equal(controlled(t,wrong).outcome,'unexpected-events')
+  assert.equal(controlled(t,items,false,identified,{receipt:null}).outcome,'unreconciled')
+  assert.equal(controlled(t,items,false,identified,{overflow:true}).outcome,'overflow')
+})
+test('controlled writer accepts paired runtime metadata but not native collaboration or unknown tool names',t=>{
+  const run=(items:object[])=>evaluate(t,items,true,{},undefined,{status:'ok'},schema,true).result
+  assert.equal(run([started(),ended(),started('other'),command(),ended('other')]).outcome,'completed')
+  assert.equal(run([started(),raw('mcp__unknown'),ended()]).outcome,'unexpected-events')
+  assert.equal(run(b402Shape()).outcome,'unexpected-events')
 })

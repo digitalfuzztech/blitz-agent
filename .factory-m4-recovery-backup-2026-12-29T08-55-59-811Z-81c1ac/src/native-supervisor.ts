@@ -1,0 +1,192 @@
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
+import { assert } from './contract.ts'
+import { digest, directoryIdentity, readTermination, verifyPinnedFiles } from './execution-adapter.ts'
+import type { Capture, ProcessIdentity } from './execution-adapter.ts'
+import * as native from './native-acceptance-policy.ts'
+import pathWin from 'node:path/win32'
+import { canonical } from './contract.ts'
+import { artifactBytes, isolatedHome } from './execution-adapter.ts'
+import { controllerDb, controlledLayout } from './controlled-policy.ts'
+import { loadContract } from './contract.ts'
+import { qualityPolicy } from './quality-policy.ts'
+
+const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
+const max = 1024 * 1024
+
+function fingerprint(capture: Capture) {
+  const { stdout, stderr, ...status } = capture
+  return digest(JSON.stringify({ status, stdout: digest(stdout), stderr: digest(stderr) }))
+}
+
+export function trustedNativeCapture(capture: Capture, directory: string) {
+  const observation = observed.get(capture)
+  return observation?.directory === directory && observation.fingerprint === fingerprint(capture)
+}
+
+export async function superviseNative(directory: string, phase: 'diagnostic' | 'live', deadlineMs: number,
+  progress?: (identity: ProcessIdentity | null, bytes: number) => void): Promise<Capture> {
+  assert(process.platform === 'win32' && path.dirname(directory) === path.join(native.control, 'artifacts') &&
+    /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(path.basename(directory)) &&
+    deadlineMs > 0 && deadlineMs <= 120_000, 'ISOLATED_EXECUTION_UNSUPPORTED', 'Launch is restricted to the approved run directory and deadline.')
+  verifyPinnedFiles()
+  const identity = directoryIdentity(directory)
+  const heartbeat = path.join(directory, 'controller.heartbeat')
+  writeFileSync(heartbeat, '', { flag: 'wx' })
+  const proof = randomBytes(32).toString('hex')
+  if (phase === 'live') {
+    const database = new DatabaseSync(path.join(native.control, 'db', 'factory.sqlite'), { readOnly: true })
+    try {
+      const row = database.prepare('SELECT data FROM tasks WHERE id = ?').get(native.taskId)
+      const task = JSON.parse(String(row?.data ?? 'null'))
+      const execution = task?.runs.at(-1)?.execution
+      assert(task?.state === 'running' && task.claim?.authHome === native.authHome.toLowerCase() &&
+        task.repairs === 0 && task.runs.length === 1 && execution?.directory === directory &&
+        execution.directoryIdentity === identity && execution.initial && execution.fixturePhase === 'launch-intent',
+      'OWNERSHIP_CONFLICT', 'A persisted, exclusive, authorized native launch intent is required.')
+      writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
+    } finally { database.close() }
+  }
+  return superviseJob(directory, native.work, 'native-acceptance-job.ps1', 'FACTORY_NATIVE_ACCEPTANCE',
+    { phase }, deadlineMs, proof, progress)
+}
+
+export async function superviseControlled(taskId: string, directory: string, phase: 'diagnostic-read' | 'diagnostic-write' | 'plan' | 'write',
+  deadlineMs: number, progress: (identity: ProcessIdentity | null, bytes: number) => void, signal?: AbortSignal) {
+  assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
+    deadlineMs <= 300_000, 'ISOLATED_EXECUTION_UNSUPPORTED', 'A bounded native Windows run is required.')
+  verifyPinnedFiles()
+  const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
+  let task, run, spec
+  try {
+    task = JSON.parse(String(database.prepare('SELECT data FROM tasks WHERE id = ?').get(taskId)?.data ?? 'null'))
+    const project = JSON.parse(String(database.prepare('SELECT data FROM projects WHERE id = ?').get(task?.projectId ?? '')?.data ?? 'null'))
+    run = task?.runs.at(-1)?.execution
+    assert(task?.state === 'running' && task.claim?.authHome && run?.controlled && !project?.removed &&
+      run.fixturePhase === 'launch-intent' && run.controlled.phase === phase &&
+      directory === path.join(run.directory, run.controlled.phaseId) && canonical(directory) === directory &&
+      directoryIdentity(directory) === run.controlled.phaseIdentity,
+    'OWNERSHIP_CONFLICT', 'No matching persisted native phase intent.')
+    const validation = loadContract(project.root)
+    assert(validation.status === 'valid' && validation.hash === run.contractHash, 'CONTRACT_CHANGED', 'Approved native contract changed.')
+    const layout = controlledLayout(project.root, validation.contract)
+    assert(path.dirname(run.directory) === validation.contract.reporting.artifact_root,
+      'ISOLATED_EXECUTION_UNSUPPORTED', 'Launch evidence is outside the approved controller directory.')
+    spec = { phase, ...layout, home: isolatedHome(run.controlled.authHome),
+      specialists: run.controlled.specialists, targetPaths: layout.targetPaths }
+  } finally { database.close() }
+  assert(pathWin.isAbsolute(spec.home), 'AUTH_ISOLATION', 'Dedicated authentication is required.')
+  const proof = randomBytes(32).toString('hex')
+  writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
+  writeFileSync(path.join(directory, 'controller.heartbeat'), '', { flag: 'wx' })
+  return superviseJob(directory, spec.work, 'controlled-native-job.ps1', 'FACTORY_CONTROLLED_JOB',
+    spec, deadlineMs, proof, progress, signal)
+}
+
+export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number,
+  progress: () => void, signal?: AbortSignal) {
+  assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
+    deadlineMs <= 35_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
+  const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
+  let spec
+  try {
+    const task = JSON.parse(String(database.prepare('SELECT data FROM tasks WHERE id=?').get(taskId)?.data ?? 'null'))
+    const run = task?.runs.at(-1)?.execution
+    const project = JSON.parse(String(database.prepare('SELECT data FROM projects WHERE id=?').get(task?.projectId ?? '')?.data ?? 'null'))
+    assert(task?.state === 'verifying' && task.claim && run?.controlled?.phase === 'quality' &&
+      run.controlled.qualityGate === gateId && directory === path.join(run.directory, run.controlled.phaseId) &&
+      directoryIdentity(directory) === run.controlled.phaseIdentity && !project?.removed,
+    'OWNERSHIP_CONFLICT', 'No matching persisted quality phase intent.')
+    const loaded = loadContract(project.root)
+    assert(loaded.status === 'valid' && loaded.hash === run.contractHash, 'CONTRACT_CHANGED', 'Quality contract changed.')
+    const layout = controlledLayout(project.root, loaded.contract)
+    const gate = qualityPolicy(loaded.contract).find(entry => entry.gate === gateId)
+    assert(gate && deadlineMs <= gate.timeoutMs && path.dirname(run.directory) === loaded.contract.reporting.artifact_root,
+      'QUALITY_BINDING', 'Quality gate is not covered by the registered binding.')
+    writeFileSync(path.join(directory, 'gate-input.json'), artifactBytes(layout.work, loaded.contract.verification.input), { flag: 'wx' })
+    spec = { kind: gate.kind, expected: loaded.contract.verification.expected,
+      viewports: loaded.contract.quality.browser_matrix.map((entry: any) => entry.viewport),
+      workerHash: digest(readFileSync(new URL('./quality-worker.ts', import.meta.url))) }
+  } finally { database.close() }
+  const proof = randomBytes(32).toString('hex')
+  writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
+  writeFileSync(path.join(directory, 'controller.heartbeat'), '', { flag: 'wx' })
+  return superviseJob(directory, directory, 'quality-job.ps1', 'FACTORY_QUALITY_JOB', spec, deadlineMs, proof, progress, signal)
+}
+
+async function superviseJob(directory: string, cwd: string, script: string, envKey: string, spec: object,
+  deadlineMs: number, proof: string, progress?: (identity: ProcessIdentity | null, bytes: number) => void,
+  signal?: AbortSignal): Promise<Capture> {
+  const identity = directoryIdentity(directory)
+  const heartbeat = path.join(directory, 'controller.heartbeat')
+  const start = performance.now()
+  const env: NodeJS.ProcessEnv = {}
+  for (const name of ['SystemRoot', 'SystemDrive', 'LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'ProgramFiles', 'PATH']) {
+    env[name] = process.env[name]
+  }
+  Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_NOSYSTEM: '1' })
+  env[envKey] = JSON.stringify({
+    ...spec, directory, id: path.basename(directory), controller: process.pid, deadline: Date.now() + deadlineMs, proof
+  })
+  const child = spawn(path.join(env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+      fileURLToPath(new URL(script, import.meta.url))],
+    { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  child.stdin.end()
+  const chunks = { out: [] as Buffer[], err: [] as Buffer[] }
+  const sizes = { out: 0, err: 0 }
+  let reason: Capture['reason'] = null
+  let hardStop: NodeJS.Timeout | undefined
+  function stop(cause: NonNullable<Capture['reason']>) {
+    if (reason) return
+    reason = cause
+    try {
+      if (directoryIdentity(directory) === identity) writeFileSync(path.join(directory, 'cancel'), '', { flag: 'wx' })
+    } catch { /* The independent deadline and closed Job Object remain the fallback. */ }
+    hardStop = setTimeout(() => child.kill(), 5000)
+  }
+  function collect(stream: 'out' | 'err', data: Buffer) {
+    if (sizes[stream] < max) chunks[stream].push(data.subarray(0, max - sizes[stream]))
+    sizes[stream] += data.length
+    if (sizes[stream] > max) stop('overflow')
+  }
+  child.stdout.on('data', data => collect('out', data))
+  child.stderr.on('data', data => collect('err', data))
+  const timer = setTimeout(() => stop('timeout'), deadlineMs)
+  const abort = () => stop('cancelled')
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) abort()
+  const pulse = setInterval(() => {
+    try {
+      assert(directoryIdentity(directory) === identity, 'EXECUTION_PATH_CHANGED', 'Native evidence directory changed.')
+      const now = new Date()
+      utimesSync(heartbeat, now, now)
+      progress?.(readTermination(directory).identity, sizes.out)
+    } catch { stop('cancelled') }
+  }, 500)
+  const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
+    child.on('error', () => {})
+    child.stdin.on('error', () => {})
+    child.once('close', (code, signal) => resolve({ code, signal }))
+  })
+  clearTimeout(timer)
+  clearTimeout(hardStop)
+  clearInterval(pulse)
+  signal?.removeEventListener('abort', abort)
+  const marker = `FACTORY_SUPERVISOR_COMPLETED=${proof}`
+  const stderr = Buffer.concat(chunks.err).toString('utf8').split(/\r?\n/)
+  const evidence = directoryIdentity(directory) === identity ? readTermination(directory) : { identity: null, receipt: null }
+  const result: Capture = {
+    ...evidence, stdout: Buffer.concat(chunks.out), stderr: Buffer.from(stderr.filter(line => line !== marker).join('\n')),
+    overflow: sizes.out > max || sizes.err > max, reason, signal: exit.signal, supervisorExit: exit.code,
+    elapsedMs: Math.round(performance.now() - start)
+  }
+  if (exit.code === 0 && !result.overflow && evidence.receipt && stderr.filter(line => line === marker).length === 1) {
+    observed.set(result, { directory, fingerprint: fingerprint(result) })
+  }
+  return result
+}

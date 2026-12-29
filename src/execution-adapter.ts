@@ -158,7 +158,8 @@ export async function supervise(..._blockedArguments: unknown[]): Promise<never>
 
 // Persist event metadata, never model messages, tool arguments or raw stderr.
 export function assess(capture: Capture, directory: string, schema: any, writable = false,
-  planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean }) {
+  planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean },
+  controlledCodeMode = false) {
   const events: Record<string, unknown>[] = []
   let malformed = false
   let unexpected = false
@@ -175,6 +176,15 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   // envelope as protocol metadata, not permission to use arbitrary tools.
   const execEnvelopes = new Map<string, { completedLocalItem: boolean }>()
   const seenExecIds = new Set<string>()
+  // Only the managed, authenticated synthetic native path opts in. An exec
+  // envelope is itself a known Code Mode runtime event, not an attestation
+  // of all nested actions. Zero projected children is a metadata category,
+  // not proof of no tool activity. MXC and independent manifest/gate checks
+  // remain mandatory; unknown emitted tools and broken pairing still fail.
+  const codeMode = { paired: 0, withProjectedActivity: 0, withoutProjectedActivity: 0 }
+  const projectedActivity = () => {
+    for (const envelope of execEnvelopes.values()) envelope.completedLocalItem = true
+  }
   const localTools = new Set(['apply_patch', 'shell_command', 'exec_command', 'local_shell', 'write_stdin'])
   const itemTypes = ['agent_message', 'reasoning',
     ...(writable || planning ? ['command_execution', 'todo_list'] : []), ...(writable ? ['file_change'] : [])]
@@ -223,6 +233,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
           if (!delegates.acceptActivity(event)) rejectItem(itemType)
         } else if (type === 'collab_tool_call' && planning) {
           if (!delegates.accept(event, sessionId)) rejectItem(itemType, safeName(event.item?.tool))
+          else if (controlledCodeMode && event.type === 'item.completed') projectedActivity()
         } else if ((writable || planning) && type === 'tool_call' && toolName === 'exec') {
           const id = event.item?.id
           if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) rejectItem(itemType, toolName)
@@ -230,7 +241,11 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
             seenExecIds.add(id)
             execEnvelopes.set(id, { completedLocalItem: false })
           } else if (event.type === 'item.completed' && execEnvelopes.has(id)) {
-            if (!execEnvelopes.get(id)!.completedLocalItem) rejectItem(itemType, toolName)
+            const projected = execEnvelopes.get(id)!.completedLocalItem
+            if (!projected && !controlledCodeMode) rejectItem(itemType, toolName)
+            codeMode.paired++
+            if (projected) codeMode.withProjectedActivity++
+            else codeMode.withoutProjectedActivity++
             execEnvelopes.delete(id)
           } else rejectItem(itemType, toolName)
         } else if ((writable || planning && toolName !== 'apply_patch') && type === 'tool_call' && toolName && localTools.has(toolName) &&
@@ -238,10 +253,11 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
           // The pinned protocol can emit a named raw local-tool completion
           // when no richer typed event exists. Native MXC and independent
           // workspace verification still enforce the approved write scope.
+          if (controlledCodeMode) projectedActivity()
         } else if (!itemTypes.includes(type)) {
           rejectItem(itemType, toolName)
         } else if (event.type === 'item.completed' && ['command_execution', 'file_change'].includes(type)) {
-          for (const envelope of execEnvelopes.values()) envelope.completedLocalItem = true
+          projectedActivity()
         }
       }
       if (event.type === 'item.completed' && event.item?.type === 'agent_message') {
@@ -306,6 +322,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     terminalCompleted: completed === 1 && lastType === 'turn.completed', finalMatchesEvent: matches,
     unexpectedItemTypes: [...unexpectedItemTypes], unexpectedToolNames: [...unexpectedToolNames], delegation,
     ...(planning?.requireIdentifiedStatus ? { delegationPolicy: 'targeted-child-status' } : {}),
+    ...(controlledCodeMode ? { codeModePolicy: 'controlled-native-projected-metadata', codeMode } : {}),
     effectsUncertain: malformed || unexpected || ['unreconciled', 'timeout', 'overflow', 'cancelled',
       'controller-lost', 'heartbeat-lost', 'missing-final-event'].includes(outcome) ||
       (outcome === 'process-failed' && (completed !== 1 || lastType !== 'turn.completed')),

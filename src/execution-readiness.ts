@@ -133,7 +133,7 @@ export function workspaceSnapshot(source: string, cwd: string, needed: boolean) 
   const git = path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'cmd', 'git.exe')
   assert(existsSync(git), 'GIT_VERIFICATION', 'The known Windows Git installation is required to verify this worktree.')
   const env = { SystemRoot: process.env.SystemRoot, PATH: path.dirname(git),
-    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: 'NUL', GIT_TERMINAL_PROMPT: '0' }
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: 'NUL', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
   function query(dir: string, args: string[], trim = true) {
     const result = spawnSync(git, ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
       cwd: dir, env, timeout: 3000, windowsHide: true, encoding: 'utf8', maxBuffer: 128 * 1024

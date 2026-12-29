@@ -1,0 +1,26 @@
+{
+  "durationMs": 677,
+  "receipt": {
+    "executionId": "07945892-a505-4d16-93f7-d56a30d527ed",
+    "pid": 23852,
+    "created": "134430058011398294",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "FAIL",
+  "category": "deterministic",
+  "reason": "acceptance-values",
+  "gate": "test",
+  "kind": "test",
+  "required": true,
+  "projectId": "native-test-quality-b402",
+  "taskId": "quality-b402-offline-fail",
+  "executionId": "fa2a34ff-107a-40b2-b356-3cfbfc557b4f",
+  "contractHash": "44446992b20b6f16340ed3e906c4bf9bd68403776c26b2f2de127ae8deaa85b7",
+  "artifact": "fa2a34ff-107a-40b2-b356-3cfbfc557b4f/07945892-a505-4d16-93f7-d56a30d527ed/gate.json"
+}

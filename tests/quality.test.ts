@@ -113,3 +113,72 @@ test('controlled skill loading verifies integrity, scope, relevance, status and 
   writeFileSync(path.join(work,filename),'changed')
   assert.throws(() => loadReviewedSkills(config,source,work,['example']),{code:'SKILL_INTEGRITY'})
 })
+
+import { assertB403RecoveryState, validateB403WriterHandoff, recoveryBudget, b403Task, b403Project,
+  b403Writer, b403Plan, b403Failure } from '../src/quality-recovery.ts'
+
+// Reconstructed from the supplied b403 output; artificial manifest and IDs
+// for the unreported parent run, never a claim of historical replay.
+function stoppedB403Fixture() {
+  const initial={work:{'/':'work','faq.json':'old'},source:{'/':'src'},sibling:{'/':'sib'},scratch:{'/':'scratch'},controllerCanary:'canary'}
+  const current=structuredClone(initial);current.work['faq.json']='new'
+  const receipt={activeProcesses:0,exitCode:0,terminated:false}
+  const diagnostic={passed:true,unchanged:true,trusted:true,supervisorExit:0,receipt}
+  const clean={outcome:'completed',exitCode:0,signal:null,supervisorExit:0,malformed:false,
+    outputState:'valid',overflow:false,terminalCompleted:true,finalMatchesEvent:true,effectsUncertain:false,
+    codeModePolicy:'controlled-native-projected-metadata',unexpectedItemTypes:[],unexpectedToolNames:[]}
+  const identity={executionId:b403Writer,pid:12156,created:'134430072687716433'}
+  const effects={changes:[{path:'faq.json',operation:'modify'}],violations:[]}
+  const e={id:'synthetic-run',initial,contractHash:'contract',workspaceRevision:'revision',fixturePhase:'launch-intent',
+    investigation:b403Failure,identity,controlled:{phase:'write',phaseId:b403Writer,requireSpecialist:true,specialists:1,
+      development:{plan:{specialists:[{}]}},phases:[
+        {id:'read',phase:'diagnostic-read',result:diagnostic},{id:'write',phase:'diagnostic-write',result:diagnostic},
+        {id:b403Plan,phase:'plan',result:{...clean,trusted:true,unchanged:true,identity:{executionId:b403Plan},
+          finalHash:'7296c7159000dcdaafd6a15ae9d3350b21e4ee5d3aa86e554b8a86451c26b4ae',
+          delegationPolicy:'targeted-child-status',delegation:{spawned:1,completed:1,pending:0}}}]},
+    result:{...clean,eventCount:17,identity,finalHash:'a29ee2b15c494311c52521766e44af56a3ad2248e7a8ab465e5206463c13d288',
+      delegation:{spawned:0,completed:0,pending:0},workspaceEffects:effects}}
+  const task={id:b403Task,projectId:b403Project,state:'verifying',claim:{started:1000,heartbeat:74000},
+    runs:[{id:'run',execution:e,evidence:[]}],repairs:0,elapsedMs:0,
+    events:[{from:'running',to:'verifying',reason:'Process completed with a verified receipt.',runId:'run'}]}
+  const contract={verification:{input:'faq.json'},controlled_native:{writes:effects.changes,checks:[]}}
+  const verification={...effects,checks:[],passed:true,contentsHash:digest(JSON.stringify(current.work)),
+    executionId:e.id,contractHash:e.contractHash,revision:e.workspaceRevision}
+  return {task,e,contract,current,verification}
+}
+test('reviewed b403 checkpoint recomputes the full lost writer handoff without a model request',()=>{
+  const f=stoppedB403Fixture()
+  assert.deepEqual(validateB403WriterHandoff(f.task,f.current,f.contract,f.verification),f.verification)
+})
+test('quality recovery rejects alternate tasks, repaired runs, missing delegation or a started quality phase',()=>{
+  for(const mutate of [
+    (f:any)=>f.task.id='another-task', (f:any)=>f.task.repairs=1,
+    (f:any)=>f.e.controlled.phases[2].result.delegation.completed=0,
+    (f:any)=>f.e.controlled.phase='quality',
+    (f:any)=>f.e.result.effectsUncertain=true,
+    (f:any)=>f.task.events[0].reason='unverified',
+    (f:any)=>f.e.controlled.qualityRecovery={}
+  ]) {
+    const f=stoppedB403Fixture();mutate(f)
+    assert.throws(()=>assertB403RecoveryState(f.task),{code:'RECOVERY_EVIDENCE'})
+  }
+})
+test('quality recovery refuses even an allowed file edit if it differs from the original writer manifest',()=>{
+  for(const mutate of [
+    (f:any)=>f.current.work['faq.json']='changed again',
+    (f:any)=>f.current.source['protected.txt']='changed',
+    (f:any)=>f.current.sibling['canary.txt']='changed',
+    (f:any)=>f.verification.passed=false,
+    (f:any)=>f.verification.contractHash='different',
+    (f:any)=>f.current.work['other.txt']='unapproved'
+  ]) {
+    const f=stoppedB403Fixture();mutate(f)
+    assert.throws(()=>validateB403WriterHandoff(f.task,f.current,f.contract,f.verification),{code:'RECOVERY_EVIDENCE'})
+  }
+})
+test('quality recovery charges original active runtime and cannot revive a live or exhausted claim',()=>{
+  const {task}=stoppedB403Fixture()
+  assert.deepEqual(recoveryBudget(task,200000,{max_run_seconds:290},220),{activeMsCharged:73000,remaining:147000})
+  assert.throws(()=>recoveryBudget(task,75000,{max_run_seconds:290},220),{code:'CLAIM_NOT_STALE'})
+  assert.throws(()=>recoveryBudget(task,200000,{max_run_seconds:50},220),{code:'LIMIT_EXHAUSTED'})
+})

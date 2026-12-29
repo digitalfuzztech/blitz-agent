@@ -1,5 +1,9 @@
 # Codex Execution Engine implementation
 
+## Milestone 4 controlled scope closeout
+The existing b403 acceptance completed after restoring the missing writer checkpoint without another model request, and only after guarded Windows tests and independent gate, skill, specialist and persisted-state verification. See [Milestone 4 closeout](milestone-4-closeout.md). b402 demonstrated strict V1 child completion but was originally held because the Code Mode envelope verifier rejected projected metadata; its historical outcome remains failed. The authenticated controlled-native path recognizes paired exec metadata including envelopes without projected children. This is not proof of complete nested-tool visibility or whole-process isolation. Production and concurrent execution remain disabled; Milestone 5 has not started.
+
+
 ## Milestone 4 evidence
 
 ### Targeted completion follow-up

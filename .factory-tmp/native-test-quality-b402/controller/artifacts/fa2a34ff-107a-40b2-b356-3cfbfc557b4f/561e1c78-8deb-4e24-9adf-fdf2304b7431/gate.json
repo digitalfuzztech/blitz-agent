@@ -1,0 +1,52 @@
+{
+  "durationMs": 1520,
+  "receipt": {
+    "executionId": "561e1c78-8deb-4e24-9adf-fdf2304b7431",
+    "pid": 18408,
+    "created": "134430058018802233",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "FAIL",
+  "category": "deterministic",
+  "reason": "browser-assertion",
+  "browser": {
+    "product": "Edg/159.0.4402.78",
+    "consoleErrors": 0,
+    "screenshots": [
+      {
+        "file": "viewport-1.png",
+        "sha256": "192925beffd7117897235b7035d65f513983debbb31e5df654996285e40ef421",
+        "width": 1280,
+        "height": 800,
+        "content": false,
+        "interaction": true,
+        "accessible": true,
+        "layout": true
+      },
+      {
+        "file": "viewport-2.png",
+        "sha256": "8abe5ef1746bc868e432d55128298123f6c51c0ae3ccd0ef196b5969e878d4bb",
+        "width": 390,
+        "height": 844,
+        "content": false,
+        "interaction": true,
+        "accessible": true,
+        "layout": true
+      }
+    ]
+  },
+  "gate": "browser",
+  "kind": "browser",
+  "required": true,
+  "projectId": "native-test-quality-b402",
+  "taskId": "quality-b402-offline-fail",
+  "executionId": "fa2a34ff-107a-40b2-b356-3cfbfc557b4f",
+  "contractHash": "44446992b20b6f16340ed3e906c4bf9bd68403776c26b2f2de127ae8deaa85b7",
+  "artifact": "fa2a34ff-107a-40b2-b356-3cfbfc557b4f/561e1c78-8deb-4e24-9adf-fdf2304b7431/gate.json"
+}

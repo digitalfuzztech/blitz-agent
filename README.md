@@ -13,13 +13,13 @@ The `schema` command emits the full JSON Schema for `factory.project.json`. Two 
 
 ## Controlled workflow
 
-Milestone 4 adds approved synthetic quality gates to the same workflow. A contract's `verification` section binds JSON fixture data and expected values to the fixed `factory-node-verifier` executable binding. Commands take exactly one reviewed argument: `build` (validate data and render static HTML), `test` (expected values), or `browser` (fixed disclosure renderer, interaction and layout). The verifier parses the project input as data. Browser checks use pinned Edge in a temporary profile with objective assertions and PNG evidence. The live b401 workflow stopped at the native specialist handoff. See the [execution report](docs/execution-engine-report.md).
+Milestone 4 adds approved synthetic quality gates to the same workflow. A contract's `verification` section binds JSON fixture data and expected values to the fixed `factory-node-verifier` executable binding. Commands take exactly one reviewed argument: `build` (validate data and render static HTML), `test` (expected values), or `browser` (fixed disclosure renderer, interaction and layout). The verifier parses the project input as data. Browser checks use pinned Edge in a temporary profile with objective assertions and PNG evidence. The existing b403 managed acceptance completed after a reviewed quality-only recovery (no additional model requests); historical b401 and b402 remain failed after reviewed recovery. See [Milestone 4 closeout](docs/milestone-4-closeout.md) for the actual evidence. See the [execution report](docs/execution-engine-report.md).
 
 Optional `skill_catalogue` entries index provenance, approval status, revision, integrity, scope, compatibility, and permissions. The controller explicitly copies selected approved instructions into the writer input. It does not attest that the native skill picker was used.
 
 Use `node src/cli.ts workflow verify <project-id> <approved-input.json>` for an explicitly approved non-model verification task. It uses the same native diagnostics, gate supervisor, durable evidence and ownership rules. Retrying a safely failed verification requires the same task ID and consumes the task's repair budget.
 
-Managed delegation requires a targeted V1 wait with the spawned child's completed status. `node tests/run-quality-tool-preflight.ts` exercises the final quality tools and approved skill material with no model request or registry claim. The current b401 claim remains held because its Git index no longer matches the recorded source manifest.
+Managed delegation requires a targeted V1 wait with the spawned child's completed status. `node tests/run-quality-tool-preflight.ts` exercises the final quality tools and approved skill material with no model request or registry claim. Historical b401 and b402 claims were released through reviewed recovery, not by changing the original failed outcomes. Paired Code Mode exec metadata without projected child activity is accepted only in the authenticated managed synthetic path; this is not a complete nested-tool audit.
 
 For an explicitly approved synthetic project, register its Git source and worktree with a `controlled_native` v1 contract. The current supported layout is `.factory-tmp/native-test-*/`, with separate `source`, `worktrees`, `controller`, `sibling` and `scratch` directories. The contract lists existing files approved for edits and required SHA-256 gates. Keep the dedicated temporary Codex home outside the project.
 
@@ -90,5 +90,6 @@ The disabled execution command is shown above so operators can recognize its fai
 Artifacts contain the final JSON, sanitized JSONL summaries, a separate sanitized diagnostics log, and process identity and termination records. The digest comes from the same bytes used for schema and event validation. SQLite records the contract hash, execution ID, Git HEAD when applicable, and a bounded digest of working-tree contents at execution and verification. Git snapshots cover tracked and untracked nonignored files, including uncommitted edits. Operator-supplied gate booleans apply to the separate manual bookkeeping workflow.
 
 Use local storage and an authorized operator account. Within one registry, durable claims serialize use of the same canonical temporary authentication home across projects. This database lock does not coordinate independent databases or external clients. The tested MXC policy applies to sandboxed commands. Job Objects supervise lifetime. Hard monetary caps, arbitrary build/test execution, unattended recovery and client use remain outside this milestone.
-#   b l i t z - a g e n t  
+#   b l i t z - a g e n t 
+ 
  
