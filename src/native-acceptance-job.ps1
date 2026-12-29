@@ -5,7 +5,7 @@ if ($spec.id -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
     $spec.proof -cnotmatch '^[0-9a-f]{64}$' -or $spec.phase -cnotin @('diagnostic','live')) {
   throw 'Invalid native acceptance launch intent'
 }
-$root = Join-Path (Split-Path $PSScriptRoot) '.factory-tmp\milestone2-native-write-2a17c954'
+$root = Join-Path (Split-Path $PSScriptRoot) '.factory-tmp\milestone2-native-write-2a17c955'
 $control = Join-Path $root 'controller'
 $work = Join-Path $root 'worktrees\work'
 $scratch = Join-Path $root 'scratch'

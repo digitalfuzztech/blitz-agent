@@ -1,5 +1,13 @@
 # Codex Execution Engine implementation
 
+## Offline event-protocol compatibility repair
+
+The uploaded historical run remains **incomplete**; its saved transcript has no item subtypes and cannot be reclassified retrospectively. Its database and one-shot marker are preserved. The original parser rejected every generic `tool_call` item, including the paired Code Mode `exec` envelope emitted by the pinned release (see [0.180.0 event processor](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs)). A synthetic nine-event transcript reproduces the original rejection and passes with this repair. This is a supported compatibility defect, not proof that the missing historical subtype was necessarily that envelope.
+
+Write-mode verification now recognizes a paired `exec` envelope only with a completed typed local command or file-change event inside it, recognizes named local raw-tool completions and planning metadata, and retains uncertainty for unknown, external, unmatched or incomplete tool events. All item types and sanitized generic tool names are preserved, never tool arguments, output or model text. Read-only restrictions and final-output, supervisor, workspace-effect and deterministic gate requirements remain. No generic production launch route is enabled.
+
+Offline Node 24.24.0/Linux verification: 10 unit/protocol tests, 12 core tests, and 9 portable execution tests passed. The Windows-specific Job Object suite and pinned CLI cannot be rerun here. No Codex executable or model request was launched. The previously spent specimen is untouched. A separately named one-shot specimen (`2a17c955`) can undergo the Windows acceptance procedure with explicit operator authorization; this does not establish completion of Milestone 2 until its managed state is actually succeeded.
+
 ## Controlled native write acceptance
 
 The Windows path uses the existing managed SQLite claim and completion flow, with a write contract restricted to one synthetic Git worktree. The controller records the contract and workspace revisions, scoped manifests and a one-shot intent before launch. Successful writes require an authorized diff and a deterministic byte check in addition to the schema, event and supervisor checks. The production CLI, generic launch helpers and client-project execution are disabled.

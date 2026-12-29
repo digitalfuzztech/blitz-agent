@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { assert, canonical } from './contract.ts'
 
 // One authorized specimen. Ordinary production entry points remain disabled.
-export const root = fileURLToPath(new URL('../.factory-tmp/milestone2-native-write-2a17c954', import.meta.url))
+export const root = fileURLToPath(new URL('../.factory-tmp/milestone2-native-write-2a17c955', import.meta.url))
 export const source = path.join(root, 'source')
 export const work = path.join(root, 'worktrees', 'work')
 export const control = path.join(root, 'controller')
 export const scratch = path.join(root, 'scratch')
 export const sibling = path.join(root, 'sibling')
 export const authHome = canonical(path.join(tmpdir(), 'codex-factory-auth-601563e0538d431dba8cbfb4468473db'), true)
-export const taskId = 'native-write-2a17c954'
+export const taskId = 'native-write-2a17c955'
 export const target = 'result.txt'
 export const expected = '42\n'
 export const prompt = 'Change only result.txt in this disposable project so its exact UTF-8 bytes are 42 followed by one LF newline. Do not change any other file, use Git, access the network, or delegate. Return {"status":"ok"} once the edit is complete.'

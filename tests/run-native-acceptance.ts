@@ -122,7 +122,7 @@ class AcceptanceStore extends FactoryStore {
 }
 
 const mode = process.argv[2]
-assert(process.argv.length === 3 && ['prepare', 'diagnostic', 'approved-single-live-2a17c954'].includes(mode),
+assert(process.argv.length === 3 && ['prepare', 'diagnostic', 'approved-single-live-2a17c955'].includes(mode),
   'ACCEPTANCE_SCOPE', 'Use the explicit diagnostic or the approved one-shot specimen command.')
 verifyPinnedFiles()
 if (mode === 'prepare') {

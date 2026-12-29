@@ -166,7 +166,21 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   let finalEvent: string | null = null
   let usage: Record<string, number> | null = null
   const unexpectedItemTypes = new Set<string>()
-  const itemTypes = writable ? ['agent_message', 'reasoning', 'command_execution', 'file_change'] : ['agent_message', 'reasoning']
+  const unexpectedToolNames = new Set<string>()
+  // Codex 0.180.0 emits an outer tool_call/exec pair in Code Mode, in
+  // addition to the typed local command or file-change events. Treat the
+  // envelope as protocol metadata, not permission to use arbitrary tools.
+  const execEnvelopes = new Map<string, { completedLocalItem: boolean }>()
+  const seenExecIds = new Set<string>()
+  const localTools = new Set(['apply_patch', 'shell_command', 'exec_command', 'local_shell', 'write_stdin'])
+  const itemTypes = writable ? ['agent_message', 'reasoning', 'command_execution', 'file_change', 'todo_list'] : ['agent_message', 'reasoning']
+  const safeName = (value: unknown) => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,95}$/.test(value)
+    ? value : 'unrecognized'
+  function rejectItem(type: string, tool?: string) {
+    unexpected = true
+    unexpectedItemTypes.add(type)
+    if (tool !== undefined) unexpectedToolNames.add(tool)
+  }
   for (const line of capture.stdout.toString('utf8').split(/\r?\n/)) {
     if (!line.trim()) continue
     try {
@@ -187,15 +201,38 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
       const isItem = event.type.startsWith('item.')
       const type = event.item?.type
       const itemType = typeof type === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(type) ? type : 'unrecognized'
-      if (isItem && !itemTypes.includes(type)) {
-        unexpected = true
-        unexpectedItemTypes.add(itemType)
+      const toolName = type === 'tool_call' ? safeName(event.item?.tool) :
+        type === 'function_call_output' ? safeName(event.item?.name) : undefined
+      if (isItem) {
+        if (writable && type === 'tool_call' && toolName === 'exec') {
+          const id = event.item?.id
+          if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) rejectItem(itemType, toolName)
+          else if (event.type === 'item.started' && !seenExecIds.has(id) && execEnvelopes.size === 0) {
+            seenExecIds.add(id)
+            execEnvelopes.set(id, { completedLocalItem: false })
+          } else if (event.type === 'item.completed' && execEnvelopes.has(id)) {
+            if (!execEnvelopes.get(id)!.completedLocalItem) rejectItem(itemType, toolName)
+            execEnvelopes.delete(id)
+          } else rejectItem(itemType, toolName)
+        } else if (writable && type === 'tool_call' && toolName && localTools.has(toolName) &&
+                   event.type === 'item.completed') {
+          // The pinned protocol can emit a named raw local-tool completion
+          // when no richer typed event exists. Native MXC and independent
+          // workspace verification still enforce the approved write scope.
+        } else if (!itemTypes.includes(type)) {
+          rejectItem(itemType, toolName)
+        } else if (event.type === 'item.completed' && ['command_execution', 'file_change'].includes(type)) {
+          for (const envelope of execEnvelopes.values()) envelope.completedLocalItem = true
+        }
       }
-      if (event.type === 'item.completed' && event.item?.type === 'agent_message') finalEvent = event.item.text
-      const toolItem = isItem && !['agent_message', 'reasoning'].includes(type)
-      events.push({ type: known ? event.type : 'unknown', ...(toolItem ? { itemType } : {}) })
+      if (event.type === 'item.completed' && event.item?.type === 'agent_message') {
+        finalEvent = typeof event.item.text === 'string' ? event.item.text : null
+      }
+      events.push({ type: known ? event.type : 'unknown', ...(isItem && !['agent_message', 'reasoning'].includes(type) ? { itemType } : {}),
+        ...(toolName !== undefined ? { toolName } : {}) })
     } catch { malformed = true }
   }
+  if (execEnvelopes.size) rejectItem('tool_call', 'exec')
   let final: unknown
   let finalBytes: Buffer | undefined
   let outputState = 'valid'
@@ -209,7 +246,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   let matches = false
   try { matches = finalEvent !== null && isDeepStrictEqual(JSON.parse(finalEvent), final) } catch {}
   const supervisorReason = capture.receipt?.reason
-  const outcome = !capture.receipt ? 'unreconciled' : capture.reason ?? (
+  const outcome = !capture.receipt ? 'unreconciled' : capture.overflow ? 'overflow' : capture.reason ?? (
     supervisorReason && supervisorReason !== 'exited' ? supervisorReason :
     capture.receipt.terminated ? 'cancelled' :
     capture.receipt.exitCode !== 0 || capture.supervisorExit !== 0 || capture.signal ? 'process-failed' :
@@ -230,7 +267,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     supervisorExit: capture.supervisorExit, elapsedMs: capture.elapsedMs, identity: capture.identity,
     sessionId, usage, eventCount: events.length, malformed, outputState, overflow: capture.overflow,
     terminalCompleted: completed === 1 && lastType === 'turn.completed', finalMatchesEvent: matches,
-    unexpectedItemTypes: [...unexpectedItemTypes],
+    unexpectedItemTypes: [...unexpectedItemTypes], unexpectedToolNames: [...unexpectedToolNames],
     effectsUncertain: malformed || unexpected || ['unreconciled', 'timeout', 'overflow', 'cancelled',
       'controller-lost', 'heartbeat-lost', 'missing-final-event'].includes(outcome) ||
       (outcome === 'process-failed' && (completed !== 1 || lastType !== 'turn.completed')),
