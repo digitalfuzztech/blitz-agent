@@ -75,7 +75,11 @@ console.log('CONTROLLED_MXC_OK');
   $argsList += $spec.targetPaths
 } else {
   $role = if ($spec.phase -ceq 'plan' -and $spec.specialists -eq 1) { '--subagents' } else { '--no-subagents' }
-  $argsList += @('exec','--ephemeral',$role,'--no-read-memories','--web-search','disabled','--disable','multi_agent_v2',
+  # Native collaboration can require a persisted parent rollout. Keep ephemeral
+  # execution for the single writer and plans which cannot delegate.
+  $argsList += @('exec')
+  if ($role -ceq '--no-subagents') { $argsList += '--ephemeral' }
+  $argsList += @($role,'--no-read-memories','--web-search','disabled','--disable','multi_agent_v2',
     '--disable','hooks','--disable','plugins','--disable','apps','--disable','skill_mcp_dependency_install',
     '--ignore-rules','-c','skills.bundled.enabled=false','-c','skills.include_instructions=false','-c','agents.max_depth=1',
     '-c','agents.max_concurrent_threads_per_session=1',

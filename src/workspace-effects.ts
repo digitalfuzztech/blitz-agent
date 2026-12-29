@@ -45,3 +45,8 @@ export function verifyEffects(before: Manifest, after: Manifest, allowed: readon
 export function exactBytesGate(actual: Buffer, expected: string) {
   return actual.equals(Buffer.from(expected, 'utf8'))
 }
+
+// Keep the persisted gate verdict a boolean even with a controlled policy.
+export function writeVerificationPassed(checks: readonly { passed: boolean }[], policy: unknown, exactScope: boolean): boolean {
+  return checks.every(check => check.passed === true) && (Boolean(policy) || exactScope)
+}

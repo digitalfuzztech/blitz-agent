@@ -10,11 +10,12 @@ import type { Capture } from './execution-adapter.ts'
 import { isDeepStrictEqual } from 'node:util'
 import * as native from './native-acceptance-policy.ts'
 import { trustedNativeCapture } from './native-supervisor.ts'
-import { exactBytesGate, manifest, verifyEffects } from './workspace-effects.ts'
+import { exactBytesGate, manifest, verifyEffects, writeVerificationPassed } from './workspace-effects.ts'
 import type { Manifest } from './workspace-effects.ts'
 import * as controlled from './controlled-policy.ts'
 import { developmentPlanSchema, validateDevelopmentPlan } from './development-plan.ts'
 import { superviseControlled } from './native-supervisor.ts'
+import { stoppedReadOnlyPlan } from './delegation-evidence.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
 const active = new Set(['running', 'verifying', 'repairing'])
@@ -531,7 +532,10 @@ export class FactoryStore {
             'Report work items with dependency IDs. Keep the plan short. Do not include private reasoning or raw tool payloads.',
             `Skill catalogue references (awareness only): ${JSON.stringify(skillRefs)}. Suggest only relevant IDs. No skill activation is approved in this run.`,
             planLimits.specialist === 'disabled' ? 'Do not delegate. Return no specialists.' :
-              'You may use one native read-only exploration specialist only for a genuinely separable question. If used, wait for completion and integrate the findings as evidence in specialists. Do not spawn a second specialist.'
+              (planLimits.specialist === 'required'
+                ? 'This acceptance explicitly requires exactly one native read-only specialist. Spawn one for a separable question, inherit the current model and permissions, and use only the minimum task context. Wait for actual completion and integrate its findings in specialists.'
+                : 'You may use one native read-only exploration specialist only for a genuinely separable question. If used, wait for actual completion and integrate the findings in specialists.') +
+              ' Never spawn a second specialist or delegate further. If spawning fails, do not retry or invent a specialist. In context, report one sanitized failure category (missing parent thread/rollout, thread limit, invalid arguments, permission, authentication, or unknown). Do not include raw errors or identifiers.'
           ].join('\n')
           const planningSchema = Buffer.from(JSON.stringify(developmentPlanSchema))
           const result = await stage('plan', planningSchema, prompt)
@@ -539,7 +543,7 @@ export class FactoryStore {
             { specialists: execution.controlled!.specialists })
           const unchanged = isDeepStrictEqual(takeSnapshot(), execution.initial)
           record(current => current.controlled!.phases.push({ id: result.phaseId, phase: 'plan',
-            result: { ...assessment, trusted: result.authenticated, unchanged } }))
+            result: { ...assessment, trusted: result.authenticated, unchanged, receipt: result.capture.receipt } }))
           assert(result.authenticated && assessment.outcome === 'completed' && unchanged &&
             digest(artifactBytes(result.directory, 'response.schema.json')) === digest(planningSchema),
           'PLANNING_EXECUTION', 'Planning did not finish with trusted read-only completion.')
@@ -801,8 +805,7 @@ export class FactoryStore {
             gate: check.gate, passed: current[check.path] === check.sha256
           })) : [{ gate: native.gate, passed: exactBytesGate(artifactBytes(native.work, native.target), native.expected) }]
           if (policy) assert(execution.controlled?.development, 'DEVELOPMENT_PLAN', 'Implementation needs completed planning evidence.')
-          const passed = checks.every((check: { gate: string; passed: boolean }) => check.passed) &&
-            (policy || isDeepStrictEqual(effects.changes, native.scope))
+          const passed = writeVerificationPassed(checks, policy, isDeepStrictEqual(effects.changes, native.scope))
           assert(isDeepStrictEqual(current, manifest(layout.work)),
             'WORKSPACE_EFFECTS', 'Worktree changed during deterministic verification.')
           const verification = { ...effects, checks, passed, contentsHash: digest(JSON.stringify(current)),
@@ -825,14 +828,45 @@ export class FactoryStore {
     })
   }
 
-  reconcileExecution(id: string, revision: number, _effectsReviewed: boolean, _reason: string) {
+  reconcileExecution(id: string, revision: number, effectsReviewed: boolean, reason: string) {
     return this.transaction(() => {
       const task = this.task(id)
       this.revision(task, revision)
       const execution = task.runs.at(-1)?.execution
       assert(execution && task.claim && this.now() - task.claim.heartbeat >= 30_000,
         'CLAIM_NOT_STALE', 'Reconcile only an interrupted managed execution after its claim becomes stale.')
-      execution.investigation = 'No authenticated supervisor channel is available. Worker artifacts cannot release ownership.'
+      // The controlled planner stores controller-observed termination BEFORE
+      // evaluating the plan. Only that durable observation (not a receipt
+      // file alone) may support reconciliation of a stopped read-only plan.
+      if (process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb) &&
+          effectsReviewed === true && typeof reason === 'string' && reason.trim() && reason.length <= 1000 &&
+          task.state === 'running' && execution.initial && execution.controlled &&
+          execution.result?.outcome === 'unreconciled' && this.executionDirectoryMatches(execution)) {
+        const c = execution.controlled
+        const last = c.phases.at(-1)
+        if (c.phase === 'plan' && !c.development && last?.id === c.phaseId &&
+            stoppedReadOnlyPlan(c.phases, c.phaseId)) {
+          const directory = path.join(execution.directory, c.phaseId!)
+          const evidence = last.result as any
+          const observed = directoryIdentity(directory) === c.phaseIdentity ? readTermination(directory) : null
+          const project = this.lookup(task.projectId)
+          if (observed?.receipt && observed.receipt.exitCode === 0 && observed.receipt.reason === 'exited' &&
+              isDeepStrictEqual(observed.identity, evidence.identity) &&
+              (!evidence.receipt || isDeepStrictEqual(observed.receipt, evidence.receipt)) &&
+              project.validation.status === 'valid' && project.validation.hash === execution.contractHash) {
+            const layout = controlled.controlledLayout(project.root, project.validation.contract)
+            const current = { work: manifest(layout.work), source: manifest(layout.source), sibling: manifest(layout.sibling),
+              scratch: manifest(layout.scratch), controllerCanary: digest(artifactBytes(layout.control, 'control-canary.txt')) }
+            if (isDeepStrictEqual(current, execution.initial)) {
+              execution.result = { outcome: 'planning-failed-reviewed', effectsReviewed: true, effectsUncertain: false,
+                priorOutcome: execution.result.outcome, planningOutcome: evidence.outcome }
+              execution.investigation = `Read-only planning failed; controller-observed termination and unchanged manifests verified. Operator review: ${reason}`
+              return this.update(task, 'failed', execution.investigation, this.now())
+            }
+          }
+        }
+      }
+      execution.investigation = 'No authenticated supervisor channel or sufficient persisted observation and reviewed effects are available. Worker artifacts cannot release ownership.'
       task.revision++
       this.save(task)
       return task

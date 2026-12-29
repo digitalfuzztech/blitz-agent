@@ -2,7 +2,7 @@ import './support/no-codex.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validateDevelopmentPlan } from '../src/development-plan.ts'
-import { delegationEvidence } from '../src/delegation-evidence.ts'
+import { delegationEvidence, stoppedReadOnlyPlan } from '../src/delegation-evidence.ts'
 
 const limits = { skills: [], tools: ['codex'], gates: ['result'], repairs: 1, specialist: 'disabled' } as const
 function plan() {
@@ -66,4 +66,46 @@ test('misattributed, incomplete and disabled native collaboration does not verif
   assert(evidence.accept(event('started', 'spawn_agent'), parent))
   assert.equal(evidence.summary().pending, 1)
   assert.equal(evidence.accept(event('completed', 'wait'), parent), false)
+})
+
+test('v2 no-target wait needs the exact child status, not just a completed call', () => {
+  const evidence = delegationEvidence(1)
+  assert(evidence.accept(event('started', 'spawn_agent'), parent))
+  assert(evidence.accept(event('completed', 'spawn_agent'), parent))
+  const start = event('started', 'wait')
+  start.item.receiver_thread_ids = []
+  start.item.agents_states = {}
+  assert(evidence.accept(start, parent))
+  const end = event('completed', 'wait')
+  end.item.receiver_thread_ids = []
+  assert(evidence.accept(end, parent))
+  assert.equal(evidence.summary().completed, 1)
+  const unknown = delegationEvidence(1)
+  assert(unknown.accept(event('started', 'spawn_agent'), parent))
+  assert(unknown.accept(event('completed', 'spawn_agent'), parent))
+  assert(unknown.accept(start, parent))
+  end.item.agents_states = {}
+  assert.equal(unknown.accept(end, parent), false)
+  assert.equal(unknown.summary().completed, 0)
+})
+
+test('reviewable stopped planning requires persisted trusted observations, not receipt files alone', () => {
+  const phases = [
+    ...['diagnostic-read', 'diagnostic-write'].map(phase => ({ id: phase, phase, result: {
+      passed: true, unchanged: true, trusted: true, supervisorExit: 0,
+      receipt: { activeProcesses: 0, exitCode: 0, terminated: false }
+    } })),
+    { id: 'plan-id', phase: 'plan', result: { outcome: 'unexpected-events', trusted: true, unchanged: true,
+      supervisorExit: 0, exitCode: 0, signal: null, overflow: false, malformed: false, terminalCompleted: true,
+      finalMatchesEvent: true, outputState: 'valid', identity: { executionId: 'plan-id' } } }
+  ]
+  assert.equal(stoppedReadOnlyPlan(phases, 'plan-id'), true)
+  assert.equal(stoppedReadOnlyPlan(phases, 'wrong'), false)
+  assert.equal(stoppedReadOnlyPlan([...phases, { ...phases[2], phase: 'write' }], 'plan-id'), false)
+  for (const key of ['trusted','unchanged','terminalCompleted','finalMatchesEvent']) {
+    const changed = structuredClone(phases)
+    changed[2].result[key] = false
+    assert.equal(stoppedReadOnlyPlan(changed, 'plan-id'), false)
+  }
+  assert.equal(stoppedReadOnlyPlan(phases.slice(1), 'plan-id'), false)
 })

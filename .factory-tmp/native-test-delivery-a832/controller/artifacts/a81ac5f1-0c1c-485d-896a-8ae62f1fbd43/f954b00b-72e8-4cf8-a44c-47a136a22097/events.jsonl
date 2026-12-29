@@ -1,0 +1,15 @@
+{"type":"thread.started"}
+{"type":"turn.started"}
+{"type":"item.completed"}
+{"type":"item.started","itemType":"collab_tool_call"}
+{"type":"item.completed","itemType":"collab_tool_call"}
+{"type":"item.started","itemType":"tool_call","toolName":"exec"}
+{"type":"item.started","itemType":"command_execution"}
+{"type":"item.completed","itemType":"command_execution"}
+{"type":"item.completed","itemType":"tool_call","toolName":"exec"}
+{"type":"item.started","itemType":"collab_tool_call"}
+{"type":"item.started","itemType":"sub_agent_activity"}
+{"type":"item.completed","itemType":"sub_agent_activity"}
+{"type":"item.completed","itemType":"collab_tool_call"}
+{"type":"item.completed"}
+{"type":"turn.completed"}

@@ -1,0 +1,15 @@
+{"type":"thread.started"}
+{"type":"turn.started"}
+{"type":"item.completed"}
+{"type":"item.started","itemType":"collab_tool_call","toolName":"spawn_agent","status":"in_progress","receiverCount":1,"agentStates":[]}
+{"type":"item.completed","itemType":"collab_tool_call","toolName":"spawn_agent","status":"completed","receiverCount":1,"agentStates":[]}
+{"type":"item.started","itemType":"tool_call","toolName":"exec"}
+{"type":"item.started","itemType":"command_execution"}
+{"type":"item.completed","itemType":"command_execution"}
+{"type":"item.completed","itemType":"tool_call","toolName":"exec"}
+{"type":"item.started","itemType":"collab_tool_call","toolName":"wait","status":"in_progress","receiverCount":0,"agentStates":[]}
+{"type":"item.started","itemType":"sub_agent_activity","kind":"completed"}
+{"type":"item.completed","itemType":"sub_agent_activity","kind":"completed"}
+{"type":"item.completed","itemType":"collab_tool_call","toolName":"wait","status":"completed","receiverCount":0,"agentStates":[]}
+{"type":"item.completed"}
+{"type":"turn.completed"}

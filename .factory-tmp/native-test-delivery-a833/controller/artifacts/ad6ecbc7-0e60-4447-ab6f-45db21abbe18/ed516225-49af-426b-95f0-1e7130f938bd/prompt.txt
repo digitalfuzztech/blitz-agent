@@ -1,0 +1,8 @@
+Return a concise development plan using the response schema. This entire turn is read-only. Do not edit files.
+Requirement: Update checkout delivery.mjs to implement the two existing policy documents. Plan the merchant schedule and priority exception as separate dependent steps. Independent boundary analysis in boundary.md can be delegated to one read-only specialist while you inspect merchant.md and the ESM output shape. Integrate the specialist’s boundary examples before authorizing implementation. Preserve the existing compact export format, property order (standard, priority, freeThreshold, priorityExcluded), double quotes, no semicolon, and one LF newline. Only edit delivery.mjs. Output {"status":"ok"} after writing the implementation.
+Read applicable project instructions: ["AGENTS.md"].
+Use exactly these required gate IDs: ["delivery-gate"]. Tool IDs: ["codex"].
+Approved edit paths for the later writer: ["delivery.mjs"]. Repair limit: 1.
+Report work items with dependency IDs. Keep the plan short. Do not include private reasoning or raw tool payloads.
+Skill catalogue references (awareness only): []. Suggest only relevant IDs. No skill activation is approved in this run.
+This acceptance explicitly requires exactly one native read-only specialist. Spawn one for a separable question, inherit the current model and permissions, and use only the minimum task context. Wait for actual completion and integrate its findings in specialists. Never spawn a second specialist or delegate further. If spawning fails, do not retry or invent a specialist. In context, report one sanitized failure category (missing parent thread/rollout, thread limit, invalid arguments, permission, authentication, or unknown). Do not include raw errors or identifiers.

@@ -9,7 +9,9 @@ import { controllerDb, disposableRoot, operation } from '../src/controlled-polic
 import { authHome } from '../src/native-acceptance-policy.ts'
 import { FactoryStore } from '../src/store.ts'
 
-const projectId = 'native-test-delivery-a831'
+const specimen = process.argv[3] ?? 'a831'
+assert(/^[a-z0-9]{4,12}$/.test(specimen), 'USAGE', 'Provide a short unique lowercase specimen ID.')
+const projectId = 'native-test-delivery-' + specimen
 const base = path.join(disposableRoot, projectId)
 const source = path.join(base, 'source')
 const parent = path.join(base, 'worktrees')
@@ -29,11 +31,27 @@ function git(...args: string[]) {
 }
 
 const mode = process.argv[2]
-assert(process.argv.length === 3 && ['prepare', 'approved-acceptance'].includes(mode), 'USAGE',
-  'Use prepare for fixture setup or approved-acceptance for the one controlled workflow.')
+assert([3, 4].includes(process.argv.length) &&
+  ['prepare', 'approved-acceptance', 'approved-new-acceptance-after-effects-review'].includes(mode), 'USAGE',
+  'Use prepare or approved-acceptance, or explicitly approve a fresh specimen after reviewing the prior failed planning effects.')
 verifyPinnedFiles()
 isolatedHome(authHome)
-if (mode === 'prepare') {
+if (mode === 'approved-new-acceptance-after-effects-review') {
+  assert(specimen === 'a833' && !existsSync(base), 'USAGE', 'Use a new specimen ID; the previous evidence must be preserved.')
+  const store = new FactoryStore(controllerDb)
+  try {
+    const previous = store.task('delivery-policy-a832')
+    assert(previous.runs.at(-1)?.execution?.id === 'a81ac5f1-0c1c-485d-896a-8ae62f1fbd43',
+      'NATIVE_APPROVAL', 'Unexpected historical execution; no automatic reconciliation.')
+    if (previous.claim) {
+      const reviewed = store.reconcileExecution(previous.id, previous.revision, true,
+        'Operator explicitly reviewed the stopped synthetic read-only planning effects and approved a fresh acceptance, not a repair.')
+      assert(!reviewed.claim && reviewed.state === 'failed', 'RUN_NOT_RECONCILED', 'Prior claim remains held; no new run.')
+    }
+    assert(!store.listTasks().some(task => task.claim), 'OWNERSHIP_CONFLICT', 'Another active claim exists.')
+  } finally { store.close() }
+}
+if (mode === 'prepare' || mode === 'approved-new-acceptance-after-effects-review') {
   mkdirSync(base)
   for (const directory of [source, parent, control, path.join(control, 'records'), path.join(control, 'artifacts'),
     path.join(base, 'scratch'), path.join(base, 'sibling')]) mkdirSync(directory)
@@ -93,10 +111,11 @@ if (mode === 'prepare') {
   git('worktree', 'add', '--detach', work, 'HEAD')
   const store = new FactoryStore(controllerDb)
   try { console.log(JSON.stringify(store.register(source).validation.status)) } finally { store.close() }
-} else {
+}
+if (mode !== 'prepare') {
   assert(existsSync(file), 'USAGE', 'The synthetic delivery fixture must be prepared and registered.')
   const input = {
-    id: 'delivery-policy-a831', mode: 'controlled-native', approvedContractHash: digest(readFileSync(file)),
+    id: 'delivery-policy-' + specimen, mode: 'controlled-native', approvedContractHash: digest(readFileSync(file)),
     owner: 'approved-milestone3-acceptance', authHome, costReviewed: true, requireSpecialist: true,
     request: 'Update checkout delivery.mjs to implement the two existing policy documents. Plan the merchant schedule and priority exception as separate dependent steps. Independent boundary analysis in boundary.md can be delegated to one read-only specialist while you inspect merchant.md and the ESM output shape. Integrate the specialist’s boundary examples before authorizing implementation. Preserve the existing compact export format, property order (standard, priority, freeThreshold, priorityExcluded), double quotes, no semicolon, and one LF newline. Only edit delivery.mjs. Output {"status":"ok"} after writing the implementation.'
   }

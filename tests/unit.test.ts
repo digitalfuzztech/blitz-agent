@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { PINNED_CLI, codexLaunch, supervise, verifyPinnedCli, windowsArgument } from '../src/execution-adapter.ts'
 import { checkSchema } from '../src/schema.ts'
+import { writeVerificationPassed } from '../src/workspace-effects.ts'
 
 test('pure schema checks enforce strict output and value types', () => {
   const shape = { type: 'object', additionalProperties: false, required: ['status'],
@@ -23,4 +24,12 @@ test('no-Codex test guard rejects an attempted launcher invocation before spawni
   assert.throws(() => verifyPinnedCli(), denied)
   assert.throws(() => codexLaunch(), denied)
   return assert.rejects(supervise(), denied)
+})
+
+test('managed write gate persists a boolean for controlled and fixed specimens', () => {
+  const policy = { version: 1, writes: [], checks: [] }
+  assert.strictEqual(writeVerificationPassed([{ passed: true }], policy, false), true)
+  assert.strictEqual(writeVerificationPassed([{ passed: false }], policy, true), false)
+  assert.strictEqual(writeVerificationPassed([{ passed: true }], undefined, true), true)
+  assert.strictEqual(writeVerificationPassed([{ passed: true }], undefined, false), false)
 })

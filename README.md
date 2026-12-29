@@ -1,6 +1,6 @@
 # Blitz Agent development factory
 
-Blitz Agent provides a local project registry, versioned contracts, persistent SQLite tasks and a Windows Codex execution adapter. Milestone 2 verified native write execution in disposable specimen `2a17c955`. Production and concurrent project execution remain disabled. Use Node.js 24.13.0 or later. Setup requires no package installation.
+Blitz Agent provides a local project registry, versioned contracts, persistent SQLite tasks and a Windows Codex execution adapter. Milestone 2 verified native write execution in disposable specimen `2a17c955`. Milestone 3 completed within the approved synthetic native workflow (specimen `a833`). Production and concurrent project execution remain disabled. Use Node.js 24.13.0 or later. Setup requires no package installation.
 
 ```powershell
 npm test
@@ -21,7 +21,7 @@ node src/cli.ts workflow run <project-id> <approved-input.json>
 
 The input supplies a unique `id`, `request`, `owner`, `mode: "controlled-native"`, the reviewed `approvedContractHash`, and the isolated `authHome`. Set `costReviewed: true` after reviewing unavailable monetary cost data. Optionally set `requireSpecialist: true` when the acceptance requires actual native specialist completion. Keep the input outside the model’s sandbox roots.
 
-The command performs MXC diagnostics and a read-only planning turn before permitting a separate write turn with delegation disabled. The stored plan includes dependency order, specialist evidence and approved references. The supported deterministic gates verify exact bytes without launching arbitrary project commands. The default test suite never makes a model request. The single approved Milestone 3 specimen stopped at the native specialist evidence gate and must remain preserved. See the [execution report](docs/execution-engine-report.md).
+The command performs MXC diagnostics and a read-only planning turn before permitting a separate write turn with delegation disabled. The stored plan includes dependency order, specialist evidence and approved references. The supported deterministic gates verify exact bytes without launching arbitrary project commands. The default test suite never makes a model request. Historical specimens `a831` and `a832` stopped at the specialist evidence gate and remain preserved as failed, reviewed attempts. Specimen `a833` completed the read-only specialist handoff, single-writer implementation, deterministic gate and claim release. See the [Milestone 3 closeout](docs/milestone-3-closeout.md). See the [execution report](docs/execution-engine-report.md).
 
 ## Registry and tasks
 

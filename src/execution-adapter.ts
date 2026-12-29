@@ -180,6 +180,11 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   const delegates = delegationEvidence(planning?.specialists ?? 0)
   const safeName = (value: unknown) => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,95}$/.test(value)
     ? value : 'unrecognized'
+  const protocolStatus = (value: unknown) =>
+    ['in_progress', 'completed', 'failed', 'interrupted', 'pending_init', 'running', 'errored', 'shutdown', 'not_found'].includes(String(value))
+      ? String(value) : 'unrecognized'
+  const activityKind = (value: unknown) =>
+    ['started', 'interacted', 'interrupted', 'completed'].includes(String(value)) ? String(value) : 'unrecognized'
   function rejectItem(type: string, tool?: string) {
     unexpected = true
     unexpectedItemTypes.add(type)
@@ -205,10 +210,12 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
       const isItem = event.type.startsWith('item.')
       const type = event.item?.type
       const itemType = typeof type === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(type) ? type : 'unrecognized'
-      const toolName = type === 'tool_call' ? safeName(event.item?.tool) :
+      const toolName = ['tool_call', 'collab_tool_call'].includes(type) ? safeName(event.item?.tool) :
         type === 'function_call_output' ? safeName(event.item?.name) : undefined
       if (isItem) {
-        if (type === 'collab_tool_call' && planning) {
+        if (type === 'sub_agent_activity' && planning) {
+          if (!delegates.acceptActivity(event)) rejectItem(itemType)
+        } else if (type === 'collab_tool_call' && planning) {
           if (!delegates.accept(event, sessionId)) rejectItem(itemType, safeName(event.item?.tool))
         } else if ((writable || planning) && type === 'tool_call' && toolName === 'exec') {
           const id = event.item?.id
@@ -235,12 +242,21 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
         finalEvent = typeof event.item.text === 'string' ? event.item.text : null
       }
       events.push({ type: known ? event.type : 'unknown', ...(isItem && !['agent_message', 'reasoning'].includes(type) ? { itemType } : {}),
-        ...(toolName !== undefined ? { toolName } : {}) })
+        ...(toolName !== undefined ? { toolName } : {}),
+        // Persist bounded protocol metadata, not child IDs, messages, prompts,
+        // arguments or raw output. This is enough to diagnose future wire changes.
+        ...(type === 'collab_tool_call' ? { status: protocolStatus(event.item?.status),
+          receiverCount: Array.isArray(event.item?.receiver_thread_ids) ? event.item.receiver_thread_ids.length : null,
+          agentStates: event.item?.agents_states && typeof event.item.agents_states === 'object' && !Array.isArray(event.item.agents_states)
+            ? Object.values(event.item.agents_states).slice(0, 8).map((state: any) => protocolStatus(state?.status)) : null
+        } : {}),
+        ...(type === 'sub_agent_activity' ? { kind: activityKind(event.item?.kind) } : {}) })
     } catch { malformed = true }
   }
   if (execEnvelopes.size) rejectItem('tool_call', 'exec')
   const delegation = delegates.summary()
   if (delegation.pending || delegation.spawned !== delegation.completed) rejectItem('collab_tool_call')
+  if (delegates.hasOpenActivity()) rejectItem('sub_agent_activity')
   let final: unknown
   let finalBytes: Buffer | undefined
   let outputState = 'valid'
@@ -264,6 +280,12 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   writeFileSync(path.join(directory, 'events.jsonl'), events.map(event => JSON.stringify(event)).join('\n') + '\n', { flag: 'wx' })
   const diagnostics = new Set<string>()
   for (const line of capture.stderr.toString('utf8').split(/\r?\n/)) {
+    if (/collab spawn failed|spawn_agent.*(?:error|fail)/i.test(line)) {
+      diagnostics.add('native specialist spawn failed')
+      if (/no thread with id|no rollout found|failed to load model context/i.test(line)) diagnostics.add('native specialist parent thread/rollout unavailable')
+      if (/thread limit|agent limit|capacity/i.test(line)) diagnostics.add('native specialist capacity limit')
+      if (/invalid arguments|invalid type|missing field/i.test(line)) diagnostics.add('native specialist argument error')
+    }
     if (/sandbox/i.test(line)) diagnostics.add('sandbox diagnostic')
     if (/auth|login|401|403/i.test(line)) diagnostics.add('authentication or authorization diagnostic')
     if (/429|rate.limit/i.test(line)) diagnostics.add('rate-limit diagnostic')
