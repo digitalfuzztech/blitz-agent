@@ -2,7 +2,7 @@
 
 ## Registration and discovery
 
-A future project registry should reference independent repositories or directories; projects need not live inside this factory. Registration is explicit. Discovery may propose candidates from approved locations, but must not register or execute arbitrary directories automatically.
+The SQLite registry references independent repositories or directories. Registration is explicit. The controlled execution path currently accepts synthetic projects in the factory's approved worktree layout. Automated discovery remains future work.
 
 The minimal project record should contain:
 
@@ -12,7 +12,7 @@ The minimal project record should contain:
 - Execution policy: approved roots, branch/worktree rules, allowed operations and concurrency limits.
 - Environment/secret references, task-state and artifact locations, retention policy, repair/time/cost budgets and escalation destination.
 
-Store secret references only, never credentials. Validate records before use and reject duplicate IDs, ambiguous roots, missing instructions and paths outside authorized locations. Define the registry format and location in the next stage; no registry is created here.
+Store secret references only, never credentials. The registry at `.factory-state/factory.sqlite` validates records and rejects duplicate IDs, ambiguous roots and disallowed paths. The [current audit](project-status-report.md) describes onboarding and execution boundaries.
 
 ## Independent execution
 

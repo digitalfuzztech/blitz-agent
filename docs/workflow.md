@@ -1,6 +1,6 @@
 # Task workflow
 
-This lifecycle is a future operating contract. Initial implementation should use the simplest inspectable persistent records that meet it.
+This lifecycle defines the operating contract. The registry and controlled workflow use persistent SQLite records. The [status report](project-status-report.md) distinguishes verified recovery and review paths from planned scheduling behavior.
 
 ## Lifecycle
 
@@ -35,4 +35,8 @@ Persist each state transition with timestamp, reason, project/task/run IDs and e
 
 After interruption, inspect repository/worktree state and the last durable event before resuming. A stale running state is not proof that a worker is alive or that a command completed. Reconcile ownership and outcomes; do not blindly repeat migrations, deployments or other externally visible operations. Record uncertain outcomes and escalate when they cannot be verified safely.
 
-Persistent writes, ownership/locking, stale-run detection and cancellation handling must be tested before unattended execution. They are requirements, not existing features.
+The managed writer commits its verified checkpoint with the transition to `verifying`. On Windows, an operator can run `task resume-quality` against a claim stale for at least 30 seconds. The controller checks the original contract, execution identities, trusted writer and planning observations, workspace and protected manifests, and remaining budgets. It atomically charges the prior recorded active time and replaces the ownership token. An already recorded prefix of passing gates is reused only when their supervisor observations, input snapshot and artifacts still match. The command runs the remaining gates through the existing verifier and leaves the repair count unchanged.
+
+Supported checkpoints are a completed writer before any gate starts and a completed, durable passing gate prefix. Missing checkpoints, changed evidence, uncertain effects, interrupted gates, nonpassing gate prefixes and exhausted budgets require investigation. An artifact left on disk before its observation commits cannot establish completion. Historical b403 keeps its original specimen-specific recovery evidence.
+
+A managed run requiring human review enters `awaiting_review` after passing verification and releases its process claim. `task review` binds the decision to the current project, task, run, execution and revision. Approval verifies the original snapshot and required gates again. The reviewer name and reason commit with either `succeeded` or `blocked`. Rejection preserves evidence and requires explicit revalidation. No model launch or repair reservation is part of either action. See [operator commands](../README.md#execution-status-and-recovery).

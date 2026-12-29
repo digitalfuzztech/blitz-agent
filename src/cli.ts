@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { assert, FactoryError } from './contract.ts'
 import { contractSchema } from './schema.ts'
 import { FactoryStore } from './store.ts'
-import { executeTask } from './execute.ts'
+import { executeTask, summarizeTask } from './execute.ts'
 import { requireIsolatedExecution } from './execution-readiness.ts'
 
 function payload(filename: string | undefined) {
@@ -22,7 +22,8 @@ try {
     schema: [0], 'project add': [1, 2], 'project list': [0], 'project get': [1],
     'project remove': [1], 'task add': [1], 'task list': [0, 1], 'task get': [1],
     'task claim': [2], 'task transition': [2], 'task heartbeat': [2], 'task stale': [0], 'task recover': [2],
-    'task execute': [2], 'task reconcile': [2], 'workflow run': [2], 'workflow verify': [2]
+    'task execute': [2], 'task reconcile': [2], 'task resume-quality': [2], 'task review': [2],
+    'workflow run': [2], 'workflow verify': [2]
   }
   assert(rest.length === 0 && Object.hasOwn(arities, key) &&
     arities[key].includes([arg, extra].filter(value => value !== undefined).length),
@@ -50,6 +51,22 @@ try {
       case 'task heartbeat': result = store.heartbeat(arg, payload(extra)); break
       case 'task stale': result = store.stale(); break
       case 'task recover': result = store.recover(arg, payload(extra)); break
+      case 'task review': result = summarizeTask(store.reviewManagedTask(arg, payload(extra))); break
+      case 'task resume-quality': {
+        const controller = new AbortController()
+        const cancel = () => controller.abort()
+        process.on('SIGINT', cancel)
+        process.on('SIGTERM', cancel)
+        try {
+          const outcome = summarizeTask(await store.resumeManagedQuality(arg, payload(extra), controller.signal))
+          if (!['succeeded', 'awaiting_review'].includes(outcome.state)) process.exitCode = 1
+          result = outcome
+        } finally {
+          process.off('SIGINT', cancel)
+          process.off('SIGTERM', cancel)
+        }
+        break
+      }
       case 'workflow verify':
       case 'workflow run':
       case 'task execute': {

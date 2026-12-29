@@ -23,6 +23,8 @@ import { stoppedReadOnlyPlan } from './delegation-evidence.ts'
 import { assertB403RecoveryState, b403Task, b403Project, b403Writer, b403Plan, validateB403WriterHandoff, recoveryBudget } from './quality-recovery.ts'
 import { snapshot, sameWorkspace, equivalentSource, indexDrift, legacyB401Identity, reviewLegacyIndex } from './git-index-evidence.ts'
 import type { WorkspaceSnapshot } from './git-index-evidence.ts'
+import { durableQuality, supportedQualityPhase, writerEvidence } from './managed-checkpoint.ts'
+import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
 const active = new Set(['running', 'verifying', 'repairing'])
@@ -43,6 +45,8 @@ type Project = { id: string; root: string; roots: string[]; removed: boolean; ex
 type Evidence = { gate: string; passed: boolean; artifact: string }
 type Claim = { owner: string; token: string; heartbeat: number; started: number; authHome?: string }
 type Run = { id: string; owner: string; startedAt: string; endedAt?: string; outcome?: string;
+  review?: ManagedIdentity & { taskId: string; reviewer: string; decision: 'approve' | 'reject'; reason: string;
+    at: string; snapshotHash: string }
   evidence: Evidence[]; evidenceStart: number; execution?: {
     id: string; directory: string; contractHash: string; contractRevision: string; schemaHash: string;
     workspaceRevision: string | null; workspaceContentsHash?: string; cliVersion: string;
@@ -53,6 +57,8 @@ type Run = { id: string; owner: string; startedAt: string; endedAt?: string; out
     controlled?: { authHome: string; specialists: 0 | 1; requireSpecialist: boolean; phase?: string; phaseId?: string;
       phaseIdentity?: string; phases: { id: string; phase: string; result: unknown }[];
       qualityGate?: string; skills?: unknown[]; qualityRecovery?: { previousStarted: number; previousHeartbeat: number; activeMsCharged: number; resumedAt: number; verificationHash: string; priorInvestigation: string };
+      writerCheckpoint?: WriterCheckpoint; reviewCheckpoint?: ReviewCheckpoint;
+      qualityContinuations?: { previousHeartbeat: number; chargedMs: number; resumedAt: number }[];
       development?: ReturnType<typeof validateDevelopmentPlan> }
   } }
 type Task = {
@@ -354,6 +360,8 @@ export class FactoryStore {
       this.revision(task, input.revision)
       const { to } = input
       assert(edges[task.state]?.includes(to), 'INVALID_TRANSITION', `Cannot move ${task.state} to ${to}.`)
+      assert(task.state !== 'awaiting_review' || !task.runs.at(-1)?.execution, 'MANAGED_REVIEW_REQUIRED',
+        'Use task review to record a managed approval or rejection.')
       assert(!task.claim || !task.runs.at(-1)?.execution, 'MANAGED_EXECUTION_REQUIRED',
         'Use the execution manager to reconcile a managed claim.')
       if (to === 'succeeded') assert(!task.runs.at(-1)?.execution, 'MANAGED_EXECUTION_REQUIRED',
@@ -627,7 +635,7 @@ export class FactoryStore {
   }
 
   private async verifyManagedQuality(id: string, token: string, executionId: string, deadline: number,
-    verificationOnly: boolean, signal?: AbortSignal) {
+    verificationOnly: boolean, signal?: AbortSignal, completed: QualityObservation[] = []) {
       const { task, execution } = this.executionOwner(id, token, executionId)
       const project = this.lookup(task.projectId)
       const contract = project.validation.contract
@@ -656,8 +664,9 @@ export class FactoryStore {
             qualityStart.controllerCanary === execution.initial?.controllerCanary,
           'WORKSPACE_EFFECTS', 'Quality gates must receive the same verified writer snapshot.')
         }
-        const observations = []
-        for (const gate of gateDefinitions) {
+        const qualityHash = digest(JSON.stringify(qualityStart.work))
+        const observations = [...completed]
+        for (const gate of gateDefinitions.slice(completed.length)) {
           assert(!signal?.aborted && deadline > this.now(), 'QUALITY_BINDING', 'No quality execution budget remains.')
           const phaseId = randomUUID()
           const directory = path.join(execution.directory, phaseId)
@@ -666,14 +675,14 @@ export class FactoryStore {
             phase: 'quality', phaseId, phaseIdentity: directoryIdentity(directory), qualityGate: gate.gate
           }))
           const capture = await superviseQuality(id, directory, gate.gate, Math.min(gate.timeoutMs, deadline - this.now()), qualityStart.work[contract.verification.input],
-            () => record(() => {}), signal)
+            () => record(() => {}), signal, token)
           assert(digest(artifactBytes(directory,'gate-input.json')) === qualityStart.work[contract.verification.input],
             'WORKSPACE_EFFECTS','Staged quality input changed during the gate.')
           const evidence = qualityEvidence(capture, trustedNativeCapture(capture, directory), directory,
             gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport))
           const observation = { ...evidence, gate: gate.gate, kind: gate.kind, required: gate.required, projectId: task.projectId,
             taskId: id, executionId: execution.id, contractHash: execution.contractHash,
-            artifact: `${execution.id}/${phaseId}/gate.json` }
+            artifact: `${execution.id}/${phaseId}/gate.json`, snapshotHash: qualityHash }
           writeFileSync(path.join(directory, 'gate.json'), JSON.stringify(observation, null, 2), { flag: 'wx' })
           observations.push(observation)
           record(current => current.controlled!.phases.push({ id: phaseId, phase: 'quality', result: observation }))
@@ -704,9 +713,124 @@ export class FactoryStore {
                 'Required quality tooling was unavailable. Resolve the recorded gate before running again.', this.now())
           }
           delete current.investigation
+          if (contract.verification.review) current.controlled!.reviewCheckpoint = { snapshotHash: qualityHash, verificationOnly }
           return this.update(currentTask, contract.verification.review ? 'awaiting_review' : 'succeeded',
             'All required supervised quality gates passed.', this.now())
         })
+  }
+
+  private managedCheckpoint(id: string, input: ManagedIdentity) {
+    assert(process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb),
+      'ISOLATED_EXECUTION_UNSUPPORTED', 'Use the controlled Windows factory registry.')
+    const task = this.task(id)
+    this.revision(task, input.revision)
+    const run = task.runs.at(-1)
+    const execution = run?.execution
+    assert(task.projectId === input.projectId && run?.id === input.runId && execution?.id === input.executionId &&
+      execution?.controlled && execution.cliVersion === PINNED_VERSION && execution.fixturePhase === 'launch-intent' &&
+      this.executionDirectoryMatches(execution) && !this.listTasks().some(other => other.id !== id && other.claim),
+    'OWNERSHIP_CONFLICT', 'The managed checkpoint identity, evidence directory or exclusive ownership changed.')
+    const project = this.lookup(task.projectId)
+    const contract = project.validation.contract
+    assert(project.validation.status === 'valid' && contract.verification &&
+      project.validation.hash === execution.contractHash && task.contractHash === execution.contractHash &&
+      contract.contract_revision === execution.contractRevision,
+    'CONTRACT_CHANGED', 'The original approved quality contract changed.')
+    const plan = executionConfiguration(project.root, contract)
+    assert(plan.layout && isDeepStrictEqual(plan.snapshot, project.executionPaths) &&
+      plan.snapshot.schemaHash === execution.schemaHash && plan.revision === execution.workspaceRevision &&
+      execution.directory === path.join(contract.reporting.artifact_root, execution.id),
+    'EXECUTION_PATH_CHANGED', 'The approved execution paths or revision changed.')
+    return { task, run, execution, contract, plan, current: snapshot(plan.layout) }
+  }
+
+  async resumeManagedQuality(id: string, input: ManagedIdentity, signal?: AbortSignal) {
+    const resumed = this.transaction(() => {
+      const { task, execution, contract, plan, current } = this.managedCheckpoint(id, input)
+      const now = this.now()
+      const prior = task.claim
+      assert(task.state === 'verifying' && prior && prior.started <= prior.heartbeat &&
+        now - prior.heartbeat >= 30_000 && !signal?.aborted,
+      'CLAIM_NOT_STALE', 'Quality continuation requires a stale verifying claim.')
+      assert(prior.authHome && prior.authHome === execution.controlled!.authHome.toLowerCase(),
+        'AUTH_ISOLATION', 'Original managed ownership reservation changed.')
+      const checkpoint = writerEvidence(execution, task.runs, current, contract, plan.schema)
+      supportedQualityPhase(execution)
+      const completed = durableQuality(task, execution, contract, current)
+      const active = prior.heartbeat - prior.started
+      const remaining = Math.min(checkpoint.budgetMs - checkpoint.chargedMs - active,
+        contract.limits.max_run_seconds * 1000 - task.elapsedMs - active)
+      assert(Number.isSafeInteger(checkpoint.budgetMs) && Number.isSafeInteger(checkpoint.chargedMs) &&
+        checkpoint.chargedMs >= 0 && Number.isFinite(remaining) && remaining > 0 && task.repairs === checkpoint.repairs &&
+        task.repairs <= contract.limits.max_repair_cycles,
+      'LIMIT_EXHAUSTED', 'The original time or repair budget cannot authorize continuation.')
+      checkpoint.chargedMs += active
+      task.elapsedMs += active
+      task.claim = { ...prior, token: randomUUID(), started: now, heartbeat: now }
+      const continuations = execution.controlled!.qualityContinuations ??= []
+      continuations.push({
+        previousHeartbeat: prior.heartbeat, chargedMs: active, resumedAt: now
+      })
+      this.update(task, 'verifying', 'Recovered verified writer checkpoint for deterministic quality only.', now)
+      return { token: task.claim.token, executionId: execution.id, deadline: now + remaining, completed }
+    })
+    try {
+      return await this.verifyManagedQuality(id, resumed.token, resumed.executionId, resumed.deadline, false, signal, resumed.completed)
+    } catch (error) {
+      return this.transaction(() => {
+        const { task, execution } = this.executionOwner(id, resumed.token, resumed.executionId)
+        execution.investigation = error instanceof Error ? error.message : 'Quality-only continuation stopped.'
+        task.revision++
+        this.save(task)
+        return task
+      })
+    }
+  }
+
+  reviewManagedTask(id: string, input: ManagedIdentity & { reviewer: string; decision: 'approve' | 'reject'; reason: string }) {
+    nonempty(input.reviewer)
+    nonempty(input.reason)
+    assert(input.reviewer.length <= 120 && input.reason.length <= 1000 &&
+      (input.decision === 'approve' || input.decision === 'reject'), 'INVALID_INPUT', 'Provide a bounded reviewer name and decision reason.')
+    return this.transaction(() => {
+      const { task, run, execution, contract, plan, current } = this.managedCheckpoint(id, input)
+      const checkpoint = execution.controlled!.reviewCheckpoint
+      assert(task.state === 'awaiting_review' && !task.claim && !run.review && checkpoint && contract.verification.review === true,
+        'MANAGED_REVIEW_REQUIRED', 'Only an undecided managed review checkpoint can be reviewed.')
+      assert(execution.result?.effectsUncertain === false,
+        'QUALITY_CHECKPOINT', 'Execution effects have not been resolved.')
+      if (input.decision === 'approve') {
+        assert(checkpoint.snapshotHash === digest(JSON.stringify(current.work)) &&
+          checkpoint.snapshotHash === execution.result.qualitySnapshot,
+        'WORKSPACE_EFFECTS', 'The reviewed workspace snapshot changed.')
+        if (checkpoint.verificationOnly) {
+          assert(execution.result.outcome === 'verification-only' && execution.initial && sameWorkspace(execution.initial, current),
+            'WORKSPACE_EFFECTS', 'Non-model verification evidence or protected workspace changed.')
+        } else {
+          writerEvidence(execution, task.runs, current, contract, plan.schema)
+          for (const check of contract.controlled_native.checks) {
+            assert(current.work[check.path] === check.sha256 &&
+              run.evidence.some(item => item.gate === check.gate && item.passed === true),
+            'QUALITY_CHECKPOINT', 'A required writer gate is missing or failed.')
+          }
+        }
+        const completed = durableQuality(task, execution, contract, current, true)
+        assert(completed.length === qualityPolicy(contract).length &&
+          qualityDecision(qualityPolicy(contract), completed) === 'pass' &&
+          isDeepStrictEqual(completed, execution.result.gates) &&
+          completed.filter(gate => gate.required).every(gate =>
+            run.evidence.some(item => item.gate === gate.gate && item.passed === true && item.artifact === gate.artifact)),
+        'QUALITY_CHECKPOINT', 'All required gates must have durable passing evidence.')
+      }
+      const now = this.now()
+      run.review = { projectId: task.projectId, taskId: id, runId: run.id, executionId: execution.id, revision: task.revision,
+        reviewer: input.reviewer.trim(), decision: input.decision, reason: input.reason.trim(),
+        at: new Date(now).toISOString(), snapshotHash: checkpoint.snapshotHash }
+      run.outcome = input.decision === 'approve' ? 'succeeded' : 'blocked'
+      return this.update(task, run.outcome,
+        input.decision === 'approve' ? 'Operator approved the verified managed result.' :
+          'Operator rejected the managed result. Explicit revalidation is required.', now)
+    })
   }
 
   // Operator-reviewed recovery of the exact stopped b403 checkpoint only.
@@ -1028,6 +1152,23 @@ export class FactoryStore {
             executionId, contractHash: execution.contractHash, revision: plan.revision }
           writeFileSync(path.join(outputDir, 'verification.json'), JSON.stringify(verification) + '\n', { flag: 'wx' })
           result.verification = verification
+          if (passed && policy && project.validation.contract.verification && execution.controlled) {
+            const planning = task.runs.map(entry => entry.execution).findLast(entry =>
+              entry?.contractHash === execution.contractHash && entry.workspaceRevision === execution.workspaceRevision &&
+              entry.controlled?.phases[2]?.phase === 'plan' &&
+              isDeepStrictEqual(entry.controlled.development, execution.controlled!.development))
+            const planner = planning?.controlled?.phases[2]?.result as { finalHash?: string } | undefined
+            assert(supervisorConfirmed && planning && planner?.finalHash, 'RECOVERY_EVIDENCE',
+              'Writer checkpoint lacks trusted planning or termination.')
+            execution.controlled.writerCheckpoint = {
+              receipt, verificationHash: digest(artifactBytes(outputDir, 'verification.json')), plannerHash: planner.finalHash,
+              planningExecutionId: planning.id, writerDirectory: directoryIdentity(outputDir),
+              budgetMs: Math.min(plan.config.timeout_seconds * 1000,
+                project.validation.contract.limits.max_run_seconds * 1000 - task.elapsedMs),
+              chargedMs: 0, repairs: task.repairs
+            }
+            task.claim!.heartbeat = now
+          }
           const artifact = path.relative(path.dirname(execution.directory), path.join(outputDir, 'verification.json')).replaceAll('\\', '/')
           for (const check of checks) run.evidence.push({ ...check, passed: !!passed, artifact })
           if (!passed) {

@@ -16,7 +16,9 @@ Each stage requires separate authorization. Completing this foundation does not 
 | 5 — Bounded autonomy and observability | Controlled unattended runs with recovery and monitoring | Demonstrate stale-run recovery, durable state writes, idempotency safeguards, dependency blocking, measurable limits and escalation; distinguish measured, estimated and unavailable costs; verify retention and cleanup policy |
 | 6 — Evidence-driven extensions (optional) | SDK/App Server or custom infrastructure only for an observed gap | Document the native limitation, alternatives and operational cost; obtain authorization; prove the extension closes the gap with an acceptance test and rollback plan |
 
-## Decisions to resolve before implementation
+## Readiness and decisions for later implementation
+
+The [project status audit](project-status-report.md) confirms the controlled Milestones 1–4 closeout and the two pre-Milestone 5 remediations. Eligible writer checkpoints support quality-only continuation, and managed reviews support guarded approval or rejection. Interrupted gates without a durable passing observation retain their hold. Milestone 5 has not started.
 
 - Which installed Codex CLI and Air versions/interfaces can support the required automation and visibility? Which capabilities require manual steps?
 - What minimal registry and durable task-record format/location will support inspection, safe writes and recovery?
@@ -27,6 +29,6 @@ Each stage requires separate authorization. Completing this foundation does not 
 
 ## Git decision
 
-The inspected workspace contained only `.idea` metadata and no Git repository. Git initialization is unnecessary for this documentation-only task and was not performed. Consider versioning the foundation in a later authorized stage for history and review, with an explicit decision about excluding IDE-local metadata. Do not modify `.idea` to do so.
+The original foundation did not initialize Git. The current workspace has a Git repository and retained linked fixture worktrees. Preserve their revision and history bindings and leave `.idea` untouched.
 
 Production and concurrent project execution remain fail-closed. Native MXC acceptance covers model-generated commands under the scoped policy. Concurrent projects remain outside the approved acceptance scope.

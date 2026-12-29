@@ -1,0 +1,206 @@
+# Blitz Agent project status report
+
+## Executive summary
+
+**Milestones 1–4 are verified within the approved synthetic Windows scope.** The operational registry and four historical fixture registries passed SQLite integrity checks. The guarded Windows suite passed all 100 tests. The b403 acceptance used its original approved planner and writer, then completed the same execution through reviewed quality-only recovery. The live attempt stopped at a lost writer-to-verification checkpoint. The correction now commits writer evidence with the verifying transition, and the regression reopens SQLite to confirm it survives.
+
+The audit made no Codex CLI invocation, model request, production change or Milestone 5 implementation. Runtime source was left intact during that audit. The [Milestone 4 closeout](milestone-4-closeout.md) remains the historical acceptance record.
+
+The pre-Milestone 5 remediation resolved both lifecycle gaps from the audit. Eligible managed runs can resume deterministic gates from a durable writer checkpoint, and managed jobs with mandatory human review have explicit approval and rejection. The changes were verified with synthetic historical model observations and real supervised quality gates. Additional factory model requests were zero.
+
+## Objective and locked architecture
+
+Blitz Agent exists to turn one substantial requirement into a verified change for the correct registered project. It keeps project instructions, skills, native specialist decisions, implementation, deterministic verification, bounded repair and delivery evidence under one task instead of requiring the operator to coordinate each stage manually. The contract and controller are stack-neutral. The currently approved command and browser harness is deliberately narrow. Premium sites, animated and 3D experiences, full-stack applications, SaaS and database-backed projects remain intended targets.
+
+PhpStorm remains the IDE and JetBrains Air remains the intended session and workspace visibility layer. Codex interprets requirements, plans and writes through the pinned JetBrains-managed Windows CLI. Native subagents provide conditional read-only expertise. TypeScript Factory Core holds launch authority and state in SQLite, uses Git worktrees for revision and workspace separation, enforces scoped native MXC command policy, and delegates process lifetime to Windows Job Objects. Skills are reviewed selectively and deterministic tools own verification. Symfony-style lifecycle, claims and recovery remain the organizing principles. No alternative component was introduced. Air ingestion of factory task IDs or sessions and authenticated end-to-end IDE visibility remain unverified.
+
+## Component inventory
+
+| Path | Responsibility, interface and dependencies |
+| --- | --- |
+| `src/cli.ts`, `src/execute.ts` | Parse operation and JSON payload, check approved project digest, create or resolve a task, dispatch controlled execution, signal cancellation and emit a consolidated JSON result. Public commands are listed below. |
+| `src/contract.ts`, `src/schema.ts` | Strict v1 contract schema, cross-references, local path rules, completeness and content hash. `schema` prints the same schema used by project registration. |
+| `src/store.ts` | Registry, task dependencies, revision fencing, ownership, launch intent, phase sequencing, transitions and evidence. `FactoryStore` uses built-in Node SQLite. `BEGIN IMMEDIATE`, transaction rollback, claim indexes and tokens protect updates. Managed phases are serial. |
+| `src/controlled-policy.ts`, `src/execution-readiness.ts`, `src/execution-policy.ts` | Synthetic layout, approved roots and files, contracts, bounded execution and response schema preflight. Generic execution remains fail-closed. |
+| `src/execution-adapter.ts` | Resolve and hash pinned files, validate canonical dedicated auth home, read artifacts safely, classify pinned JSONL and verify terminal events, typed outcomes and final output. Historical envelope handling remains explicit and controlled. |
+| `src/native-supervisor.ts`, `src/controlled-native-job.ps1`, `src/windows-job.cs` | Read persisted launch intent and bind phase identity, path and deadline. Start pinned executable through fixed PowerShell and C# control code. The Job Object is assigned on process creation and observes the parent, heartbeat, timeout, cancellation and descendant drain. Controller capture provenance is separate from worker-written files. |
+| `src/windows-job.ps1` | Explicitly disabled generic production launcher. Retained as a tested refusal boundary. |
+| `src/development-plan.ts`, `src/delegation-evidence.ts` | Validate structured plan and dependency ordering. Bind supported V1 targeted child completion to the authorized spawn. Ignore model assertions as completion evidence. Historical V2 replay remains distinct. |
+| `src/skill-catalogue.ts` | Match catalogue metadata, expertise references, provenance, permissions and required gate. Verify source/worktree bytes before loading scoped instructions into writer input. |
+| `src/workspace-effects.ts`, `src/git-index-evidence.ts` | Bounded manifests, permitted edit comparison, canonical files, digests and semantic checks for the supported Git index. Legacy b401 review permits a narrowly identified post-termination index change after corroboration. |
+| `src/quality-policy.ts`, `src/quality-evidence.ts` | Bind contract gates to the fixed reviewed verifier. Classify passed, failed, blocked or uncertain results using controller-observed termination, staged input and artifact checks. |
+| `src/quality-job.ps1`, `src/quality-worker.ts`, `src/quality-page.ts` | Supervise pinned Node and Edge. Validate JSON, render static HTML, compare expected values and check content, a disclosure interaction, ARIA and overflow through loopback DevTools. Dedicated profile and PNG output. |
+| `src/quality-recovery.ts` | Narrow validation and budget calculation for the original b403 verifying checkpoint. No authority to start a writer or repair. |
+| `src/managed-checkpoint.ts` | Validate the controller's persisted writer handoff, original planning lineage and same-snapshot gate evidence before generic quality continuation or managed approval. |
+| `src/native-acceptance-policy.ts`, `src/native-acceptance-job.ps1` | Historical fixed Milestone 2 one-shot acceptance binding. Still used by its runner and historical validation. |
+| `tests/*.test.ts`, `tests/support/` | Guarded unit, protocol, SQLite, filesystem, native supervisor and quality tests. Support includes fixed mock workers and deterministic local tool fixtures. |
+| `tests/run-*.ts`, `tests/reconcile-milestone4-stop.ts`, `tests/complete-milestone4.ts`, `tests/audit-*.ts` | Explicit acceptance, non-model tool, review and audit entry points. Completion and reconcile tools are historical maintenance, outside the default suite. |
+
+The shared native supervisor and Job Object implementation serve planner, writer and deterministic gates. A separate test supervisor duplicates some capture and timeout handling for fault injection. The fixed Milestone 2 path and b403 recovery contain specimen-specific IDs and checks. They are referenced and remain useful for historical validation, so the audit retained them. No module was found safe to delete on the strength of a missing acceptance reference. The generic refusal stubs and disabled test categories are deliberate boundaries.
+
+## End-to-end workflow
+
+1. The operator registers a canonical source and approved worktree layout. The controller reads the project contract and validates bound tools, paths, dependency references, budget and expected outputs. Multiple records can coexist.
+2. An approved workflow accepts a unique task ID and contract digest. Readiness requires same-project prerequisites to have succeeded. SQLite takes a managed claim, reserves the dedicated auth home and records revision, workspace, schema and launch intent. The claim and auth-home uniqueness indexes cover this registry. Managed launch also refuses if any task in the registry already holds a claim.
+3. The supervised controller runs explicit read and write MXC diagnostics. The planner operates read-only, validates a structured plan and may spawn one specialist. New managed plans require targeted completed status for the exact child. Planned dependencies are checked and ordered as handoff data. The writer turn consumes the order as a plan rather than a durable per-item scheduler.
+4. The single writer runs with delegation disabled against approved existing files. The controller loads reviewed skill text as writer input and records its hash. It verifies final JSON, event match, receipt, authorized diff, protected snapshot and execution/contract identities before storing the complete handoff with the verifying transition.
+5. Managed quality takes that exact snapshot. The controller checks the staged input before and after the gate, accepts controller-observed outcomes and records required evidence. Eligible deterministic failures can consume the one bounded repair using the same task and cumulative budget. Ambiguous effects or termination retain ownership. Successful required gates can transition directly to succeeded in contracts that do not require human review.
+6. Terminal state, claim release, run evidence and token usage are durable. The CLI returns one combined report. No merge, deployment or external notification is part of this path.
+
+## Milestone achievement and evidence
+
+| Milestone | Verified scope |
+| --- | --- |
+| 1 | Local registry, independent canonical project records, contract validation, dependency blocking, guarded transitions, claim fencing, persistence and rollback. Guarded tests and actual SQLite history. |
+| 2 | Pinned native CLI, explicit MXC diagnostics and controlled write. Disposable `2a17c955` succeeded with one authorized change, gate evidence and released claim. `2a17c954` remains an unresolved historical fixture. |
+| 3 | a833 verified read-only planning, conditional native specialization, separate single writer, deterministic gate and released claim. Its historical V2 timing evidence was accepted under the then-current contract. New managed plans require child-bound V1 status. The independent a833 read-only audit passed. |
+| 4 | b403 verified child-bound specialist evidence, reviewed skill writer input, a file-scoped writer, exact snapshot handoff, supervised build/tests and real browser interaction. Recovered quality-only continuation persisted success and released ownership. |
+
+### b403 acceptance
+
+| Item | Independently rechecked |
+| --- | --- |
+| Identities | Task `quality-b403-approved-acceptance`, execution `5dbdaac7-51d0-4d17-8412-b6e42655debe`, planner `00e834ca-c2b9-4ca6-98ed-8d015e893214`, writer `1923b056-7d3e-4e7b-ba50-8bcd653d489e`. |
+| Planning and writing | Two successful MXC diagnostics. Planner verified one spawn, one child-bound completion and zero pending. Writer completed with no delegation and matched structured output. Planner and writer receipts confirmed clean exit and zero active processes. |
+| Skill and scope | `disclosure-label` instruction digest matched the recorded writer input. Candidate excluded. Only `faq.json` modified. No scope violations, and source, sibling, scratch and controller-protected evidence matched under the current audit rules. |
+| Checkpoint | Original verification file matched the persisted writer snapshot and recovery hash. Recovery charged 75,068 ms of original active time and resumed quality on the same execution. One stored run, zero model retries, zero live repairs. Lifecycle includes a second verifying checkpoint before success. |
+| Gates | Build PASS in 712 ms, test PASS in 659 ms and browser PASS in 1,549 ms. Each gate input digest matched the worktree, each gate record matched SQLite, and each receipt drained. The generated `faq.html` matched a fresh deterministic render byte-for-byte. |
+| Browser | Edge `159.0.4402.78`. Both viewport dimension headers and SHA-256 digests verified. Expected content, click, ARIA and overflow checks passed at 1280×800 and 390×844. Zero console errors. |
+| Usage | Planning 48,554 ms, 48,748 input tokens including 35,521 cached, and 1,726 output. Writer 22,013 ms, 41,882 input tokens including 31,220 cached, and 213 output. Persisted active charge 78,191 ms. Monetary cost unavailable. |
+| State | `succeeded`, issued claim released, and no active claim in the main registry. |
+
+The read-only audit compared the build, screenshot, gate-input and receipt bytes with persisted hashes and results. It checked sanitized logs and recorded controller decisions rather than claiming a replay of removed raw model output. [Build](../.factory-tmp/native-test-quality-b403/controller/artifacts/5dbdaac7-51d0-4d17-8412-b6e42655debe/d4dfc1b0-6011-47f0-97f4-2c7a9054b116/faq.html) · [Desktop](../.factory-tmp/native-test-quality-b403/controller/artifacts/5dbdaac7-51d0-4d17-8412-b6e42655debe/88e6f712-b20e-41fd-a356-243f081cf264/viewport-1.png) · [Mobile](../.factory-tmp/native-test-quality-b403/controller/artifacts/5dbdaac7-51d0-4d17-8412-b6e42655debe/88e6f712-b20e-41fd-a356-243f081cf264/viewport-2.png)
+
+### SQLite and historical evidence
+
+| Registry or history | Read-only result |
+| --- | --- |
+| Operational `.factory-state/factory.sqlite` | Integrity `ok`. Six current synthetic project registrations, ten tasks and fourteen runs. No active or stale claims. Both partial unique claim indexes present. |
+| a831 and a832 | Failed with reviewed effects and released claims. |
+| b401 and b402 | Failed with reviewed effects and released claims. No historical result was rewritten by this audit. |
+| b401, b402 and b403 non-model repairs | Each corrected fixture ended succeeded after one repair on the original task. The separate b401 exhaustion fixture ended failed with one repair used. |
+| Historical read-only smoke `milestone2-ibIBZ6/database` | Integrity `ok`. One succeeded probe, no claim. |
+| `2a17c954/controller/db` | Integrity `ok`. Stale claim on the historical failed verification still held in its own fixture registry. It does not hold the operational registry. |
+| `2a17c955/controller/db` | Integrity `ok`. One succeeded native write, no claim. |
+| `2a17c954/controller/registration-check` | Integrity `ok`. One synthetic registration and no tasks. |
+
+Checked 164 retained evidence files. The aggregate SHA-256 fingerprint is `1eb0fa5413dafb9e327da4dd7c5a0741e711d07aa62b69315a8757518b1f721c`. The operational database hash is `8df362593e4d8613d4a0befa8b23a46ce539d3240d06cf69a8a55e38b900dff6`. All five database byte hashes matched across the read-only audit. Existing evidence stores include full structured outputs and sanitized summaries. Audit output excludes credential paths, ownership tokens, prompts and raw model text.
+
+### Test coverage and gaps
+
+The guarded Windows suite passed all 100 baseline tests, and all 106 tests after remediation, with zero failures, skips or cancellations. Its preload allows the installed Node and Git bindings and reviewed PowerShell entry files for mock supervision, production refusal and supervised non-model gates. The controlled-native Codex script remains outside the test allowlist.
+
+- **100 current regressions.** Core uses real temporary SQLite, read-only Git and test process contention. Execution uses fixture payloads, read-only manifests and authenticated-versus-mock receipt checks. Windows tests use real Job Objects with fixture children for lease loss, cancellation, startup interruption, process-tree drain and overflow.
+- **Protocol and quality coverage.** Synthetic transcripts cover exact-child V1 completion, event ordering, identity-free V2 rejection, unknown tools and authenticated Code Mode metadata. Verification tests cover artifact handling, workspace scope, gate-input binding, approval and skill integrity. These assertions are distinct from historical real Codex output and Edge acceptance.
+- **Persistence and review coverage.** Six added cases exercise reopened SQLite and real CLI operations in separate disposable Git fixtures. They cover concurrent continuation, a retained passing gate, repaired-writer planning lineage, actual supervised build/test/Edge gates, concurrent and stale reviews, restart approval, blocked rejection and refusal for untrusted or changed evidence. Model checkpoints are seeded synthetic observations. Artifact-only and interrupted quality phases remain explicitly ineligible.
+- **Real retained evidence.** a833 and b403 prove integrated model turns in their accepted scopes. b403 and the non-model repair fixtures prove actual Edge and verifier execution. Live model repair, full browser navigation and host-wide isolation have no corresponding acceptance in this audit.
+
+## Requirement traceability
+
+| Requirement | Implementation and evidence | Status | Remaining work |
+| --- | --- | --- | --- |
+| Correct project, context and contract | Registration, schema and readiness in `contract.ts`, `schema.ts`, `store.ts`. Core registration tests and the operational roster. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Add onboarding for separately authorized real projects and more adapters. |
+| One requirement through a structured plan and writer | `cli.ts`, `development-plan.ts`, `store.ts`. a833 and recovered b403. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Improve restart and review paths before unattended use. |
+| Dependency-aware execution | Same-project task prerequisites in `store.ts`. Plan dependencies in `development-plan.ts`. Core and orchestration regressions. | IMPLEMENTED — PARTIALLY VERIFIED | Durable scheduler and explicit work-item execution if demonstrated necessary. |
+| Conditional native specialists | `delegation-evidence.ts`, `execution-adapter.ts`. b403 exact-child V1 and disabled-writer evidence. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Maintain pinned compatibility when upgrading and verify new roles and workloads. |
+| Reviewed skill selection and loading | `skill-catalogue.ts`, `store.ts`. b403 writer input digest and catalogue tests. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Native picker attestation and reviewed acquisition, installation and lifecycle remain separate. |
+| Reviewed external skill acquisition | Catalogue metadata and future strategy. | FOUNDATION ONLY | Add constrained discovery, provenance review, approved installation and revocation workflows. |
+| Owned worktree and native supervised execution | `controlled-policy.ts`, `native-supervisor.ts`, native launcher and Job Object source. MXC diagnostics, fixture tests and live evidence. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Establish separate authorization and containment evidence before external or concurrent execution. |
+| Deterministic builds, tests and browser/visual checks | `quality-*.ts`, `quality-job.ps1`, b403 artifacts and tests. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Additional reviewed project adapters and browser layouts. Optional/manual baselines remain distinct. |
+| Human sign-off when required | `store.ts`, `managed-checkpoint.ts` and `cli.ts` require an exact revision, valid snapshot and passing required gates for approval. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Reviewer identity is recorded by the local operator. |
+| Bounded repair and evidence | Deterministic classifier and shared task budget in `store.ts`. b403 non-model repair and b401 exhaustion evidence. | IMPLEMENTED — PARTIALLY VERIFIED | Crash-fenced retry linkage and controlled evidence for a genuine model repair. |
+| Durable completion and safe interrupted recovery | SQLite, phase records, receipts, reviewed reconciliation and generic quality-only continuation of a verified writer. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Interrupted or ambiguous gate activity retains its hold for investigation. |
+| Consolidated output and budgets | `execute.ts` and `store.ts` emit task results, logs, time, repairs and token usage. b403 report. | COMPLETE — VERIFIED WITHIN STATED SCOPE | Monitoring, retention policy and trustworthy monetary accounting. |
+| IDE and Air visibility | PhpStorm development environment. Earlier Air plugin/session capability inspection. | FOUNDATION ONLY | Verify factory-to-Air correlation on an approved local pilot. |
+| Independent projects with unattended scheduling | Multiple SQLite registrations and global managed single-run guard. | FOUNDATION ONLY | Introduce a durable scheduler only after recovery and approval are usable. |
+| Concurrent production or client execution | Explicit refusal. | NOT IMPLEMENTED | Separate scope approval and stronger isolation evidence. |
+
+## Findings
+
+| Severity | Finding and impact | Reproducible evidence or next action |
+| --- | --- | --- |
+| Critical | None established in the authorized audit scope. | The result does not extend to untrusted or production execution. |
+| High, resolved | **H1. Interrupted quality continuation was b403-specific.** | `resumeManagedQuality` uses the original controller-observed writer checkpoint, fences stale ownership and reuses verified passing gates on the original snapshot. Artifact-only and ambiguous checkpoints retain their hold. |
+| High, resolved | **H2. Managed human review had no terminal action.** | `reviewManagedTask` commits the exact revision-bound review and task/run outcome atomically. Approval requires passing required gates, and rejection preserves evidence and blocks further work pending revalidation. |
+| Medium | **M1. File artifacts and SQLite commit independently.** A crash can leave an exclusive phase artifact without the matching committed state. The b403 persistence-order defect was corrected, but that correction does not make filesystem and SQLite writes one atomic operation. | `finishFixtureExecution` writes `verification.json` with `wx` before the SQLite commit. `verifyManagedQuality` writes gate evidence before persisting the observation. `runControlled` claims before directory creation. Use deterministic, restart-safe phase identities and exercise crash boundaries without replaying a model phase. |
+| Medium | **M2. Project gate coverage has a fixed fixture domain.** The build/test/browser runner works for contract-bound JSON and the reviewed disclosure renderer. That is insufficient for arbitrary app builds or browser navigation. | `quality-policy.ts` restricts executable token, single argument, expected schema and pinned Edge; `quality-worker.ts` implements the observed scope. Expand via separately reviewed, negotiated bindings as real pilots require them. |
+| Medium | **M3. Runtime evidence is bounded to projected events and same-user file checks.** Job receipt, native command policy and verified workspace deltas establish the controlled scope. They do not establish complete nested tool visibility or protection against every same-account filesystem race. | `execution-adapter.ts` permits empty paired Code Mode envelopes only under authenticated synthetic mode. `native-supervisor.ts` and `quality-job.ps1` stage and check files while the worker runs in the reviewed boundary. Keep the current restrictions and distinguish this evidence from production isolation. |
+| Medium | **M4. In-repository Gitlinks and backups complicate reproducible onboarding.** The parent checkout tracks 20 embedded source/worktree Gitlinks. A parent commit alone does not preserve the nested worktree file changes. | Inspect `git ls-files --stage` for mode 160000 and retain the current worktrees. Treat portable evidence/export rules as a planned operational improvement, with existing records preserved. |
+| Low | **L1. Historical and fixture paths add maintenance weight.** The one-shot launcher, b401 Git-index case, b403 recovery and test supervisor have deliberate narrow roles. | Keep them while evidence verification depends on them. Consolidate only after generic recovery is proven. |
+| Low | **L2. Documentation drift obscured the current baseline.** The README had a duplicate mixed-encoding heading, and older design and b401 notes sounded current. | Removed the redundant 31-byte tail and updated status labels while retaining historical reports and the exact formal closeout. |
+
+## Safety and cleanup inventory
+
+The audit preserved all database files, registered worktrees, process receipts, browser evidence, one-shot markers, original fixture repositories, rollback backups and pre-existing dirty worktree markers. Authentication homes and IDE data were outside the audit. Reparse points and linked worktrees were not traversed for cleanup. Cleanup was evaluated against the Git index, direct code and document references, retained receipts and SQLite artifact references.
+
+| Original path or group | Class | Reference and retention check | Action or destination |
+| --- | --- | --- | --- |
+| `src/`, `package.json` | A | CLI, schema, launch, evidence and recovery dependency graph. | Retained. |
+| `tests/` and `tests/support/` | B / F | Guarded suite and explicit, retained acceptance/maintenance entry points. | Retained; added an independent read-only audit command. |
+| `README.md`, `AGENTS.md`, `docs/` | C / E | Current guidance and historical or formal acceptance documents. | Consolidated language in place. No historical closeout rewritten. |
+| `.factory-state/factory.sqlite` and `.factory-tmp/*/controller/**` or equivalent fixture DB/artifact paths | D / E | Claims, 164 checked evidence files, phase and task links, plus distinct retained fixture histories. | Retained in place. |
+| `.factory-tmp/codex-smoke-20261229-000724`, `milestone2-ibIBZ6`, `milestone2-native-write-2a17c95*`, `native-policy-*`, `native-test-delivery-*`, `native-test-quality-*` under `.factory-tmp` | D / E / F | Synthetic boundary probes, registered worktrees, linked revisions and recovery helpers. The b401 and 2a17c954 setup scripts are historical provenance even without a current runtime import. | Retained. |
+| `.factory-tmp/quality-tool-preflight-C3Eeny` and `.factory-tmp/quality-tool-preflight-qdE2qV` | E | Similar screenshots and fixture inputs, but separate execution receipts. qdE2qV is referenced by the report. | Retained. Same image bytes do not make the executions interchangeable. |
+| Seven root `.factory-m*-backup-*` and `.factory-patch-backup-*` directories | F | 40 indexed files include distinct checkpoints and potential rollback material. The latest usable backup must remain available. | Retained. No backup decommission decision made. |
+| Browser temporary profiles, caches, logs or apparently redundant helpers within retained fixture evidence | G / H candidates | Similar filenames alone do not establish safe deletion or absence of evidence value. Profiles may include provenance or inspectable runtime state. | Retained where ambiguous. No recursive move, deletion or archive. |
+| Trailing duplicate heading in `README.md` | H | Mixed UTF-16 tail decoded as the duplicate heading `# blitz-agent`. The UTF-8 title remains. No distinct text. | Removed 31 bytes in place. |
+
+**Storage and changes.** Zero files deleted or archived. The only identified safe removal was 31 bytes of malformed duplicate documentation. New documentation and audit tooling add text, so the workspace did not shrink overall. Runtime source, the operational database and fixture evidence were not edited.
+
+## Milestone 5 readiness and sequence
+
+Both pre-Milestone 5 remediations are verified within the approved synthetic Windows scope. Milestone 5 can proceed under separate authorization. Managed concurrency remains one. Production and unattended execution remain outside the current scope.
+
+1. Plan the minimum durable queue, dependency-aware claims, idempotent dispatch, restart and escalation reporting around the existing registry.
+2. Select a separately approved project pilot with a reviewed verifier and skill set. Record token usage and time independently of cost.
+
+Retention cleanup automation, portability of nested evidence, and more build or browser adapters are useful follow-ups. They are not prerequisites for planning controlled local scheduling and must not substitute for recovery and review.
+
+## Operator commands
+
+Run from the factory root with the installed Node 24.13.0 or later. The first four commands are non-model. Commands that create, advance or recover a task require the currently scoped operator authorization and input documented in [README](../README.md).
+
+```powershell
+npm test
+node src/cli.ts schema
+node --import ./tests/support/no-codex.mjs tests/audit-project-status.ts
+node --import ./tests/support/no-codex.mjs tests/audit-milestone3.ts
+node src/cli.ts project add <authorized-source-root> [project-id]
+node src/cli.ts project list
+node src/cli.ts project get <project-id>
+node src/cli.ts task list [project-id]
+node src/cli.ts task get <task-id>
+node src/cli.ts task stale
+node src/cli.ts task resume-quality <task-id> <checkpoint.json>
+node src/cli.ts task review <task-id> <review.json>
+node src/cli.ts workflow verify <project-id> <approved-input.json>
+node src/cli.ts workflow run <project-id> <approved-input.json>
+```
+
+`workflow verify` exercises native permission diagnostics and supervised tools without model requests. `workflow run` starts the authorized model phases. An ordinary read-only audit should use the two audit scripts. `tests/complete-milestone4.ts` can mutate a matching historical b403 recovery and is not a read-only audit command.
+
+## Directory structure and audit files
+
+```text
+ai-agentic-development/
+  AGENTS.md, README.md, package.json
+  src/                         Factory Core, native supervisor, plan, skills and gates
+  tests/                       Guarded tests, explicit fixtures, recovery and audit tools
+    support/                   Subprocess guard and Windows test workers
+  docs/                        Locked architecture, roadmap, implementation and closeouts
+  .factory-state/
+    factory.sqlite              Operational registry
+  .factory-tmp/
+    codex-smoke-*/              Historical smoke evidence
+    milestone2-*/               Earlier fixture registries, probes and one-shot runs
+    native-policy-*/            MXC diagnostics and disposable worktrees
+    native-test-delivery-a83*/  Milestone 3 fixtures and evidence
+    native-test-quality-b40*/   Milestone 4 fixtures, artifacts and inputs
+    quality-tool-preflight-*/  Independent non-model tool evidence
+  .factory-*-backup-*/         Retained rollback material
+  .git/ and .idea/              Repository and IDE state left in place
+```
+
+Audit changes are `tests/audit-project-status.ts` and this report, plus status and documentation consolidation in `AGENTS.md`, `README.md`, `docs/architecture.md`, `docs/workflow.md`, `docs/multi-project-model.md`, `docs/implementation-roadmap.md` and `docs/execution-engine-report.md`.
+
+**PRE-MILESTONE 5 REMEDIATION COMPLETE — READY FOR MILESTONE 5**

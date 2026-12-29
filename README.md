@@ -1,10 +1,11 @@
 # Blitz Agent development factory
 
-Blitz Agent provides a local project registry, versioned contracts, persistent SQLite tasks and a Windows Codex execution adapter. Milestone 2 verified native write execution in disposable specimen `2a17c955`. Milestone 3 completed within the approved synthetic native workflow (specimen `a833`). Production and concurrent project execution remain disabled. Use Node.js 24.13.0 or later. Setup requires no package installation.
+Blitz Agent provides a local project registry, versioned contracts, persistent SQLite tasks and a Windows Codex execution adapter. Milestones 1–4 are verified within the approved synthetic scope. Milestone 4 specimen `b403` reached success after reviewed, quality-only recovery. Production and concurrent managed execution remain disabled. Use Node.js 24.13.0 or later. Setup requires no package installation. See the [project status report](docs/project-status-report.md).
 
 ```powershell
 npm test
 node src/cli.ts schema
+node --import ./tests/support/no-codex.mjs tests/audit-project-status.ts
 ```
 
 `test:unit`, `test:mock` and `test:supervisor` are the explicitly safe test categories. The subprocess allowlist and fixed mock worker exclude Codex entirely. `test:codex-capability`, `test:live-ai` and `test:isolation` are disabled categories pending operator approval and a verified execution boundary.
@@ -48,8 +49,10 @@ Run from the factory checkout. Substitute an authorized project root when onboar
 | `task claim <id> <input.json>` | Claim a ready task and receive its run ID and ownership token |
 | `task heartbeat <id> <input.json>` | Refresh a claim before its 30-second stale threshold |
 | `task stale`, `task recover <id> <input.json>` | Flag stale claims and release one to blocked after explicit reconciliation |
-| `task execute <id> <input.json>` | Returns `ISOLATED_EXECUTION_UNSUPPORTED` before claim or launch |
-| `task reconcile <id> <input.json>` | Reconcile a stale managed execution using its process-tree receipt and reviewed effects |
+| `task execute <id> <input.json>` | Run an existing task only with the approved controlled-native mode and original contract digest |
+| `task reconcile <id> <input.json>` | Review a stale managed attempt. Release is limited to recognized cases with persisted controller observations and reviewed effects |
+| `task resume-quality <id> <input.json>` | Continue a stale verifying run from its trusted writer checkpoint. Execute only remaining approved gates |
+| `task review <id> <input.json>` | Approve or reject a managed result at its current review revision |
 
 Use `-` instead of an input file to read JSON from stdin. Standard output carries the result. Errors include a code and message on stderr and exit with status 1.
 
@@ -67,10 +70,19 @@ Example task input for an already registered project:
 The task ID is generated unless you supply `id`. Dependencies must already exist in the same project. This ordering and immutable dependency lists prevent cycles. Use the current `revision` from task output for each mutation. Keep claim tokens within the operator boundary.
 
 - Move to ready with `{"revision":0,"to":"ready","reason":"Inputs verified","costReviewed":true}`. Set `costReviewed` only after an operator reviews unavailable cost telemetry. A claim uses `revision`, `owner` and the same cost review flag when required.
-- Use `revision`, `token`, `to` and `reason` for active transitions. Supply evidence as `[{"gate":"build","passed":true,"artifact":"build.json"}]`. Evidence paths are relative artifact references supplied by the operator. Leaving an active state requires `executionStopped: true`. Success requires explicit `reviewed: true` and passing required gates.
+- For manual tasks, use `revision`, `token`, `to` and `reason` for active transitions. Supply evidence as `[{"gate":"build","passed":true,"artifact":"build.json"}]`. Evidence paths are relative artifact references supplied by the operator. Leaving an active state requires `executionStopped: true`. Manual success requires explicit `reviewed: true` and passing required gates.
 - Recovery uses `revision`, `executionStopped: true` and a `reason` documenting how prior work and side effects were reconciled. Leave the claim in place if the operator cannot determine what happened. A recovered task returns to blocked and must pass readiness again.
 
 ## Execution status and recovery
+
+For managed recovery or review, read the current task with `node src/cli.ts task get <id>`. Use its `projectId` and current `revision`, the last run's `id` as `runId`, and that run's `execution.id` as `executionId` in the input JSON. The review input uses the revision returned after any continuation.
+
+```powershell
+node src/cli.ts task resume-quality <id> <checkpoint.json>
+node src/cli.ts task review <id> <review.json>
+```
+
+For review, also supply `decision` as `approve` or `reject`, a `reviewer` name and a `reason`. Operator access to the local registry is the identity boundary. Approval revalidates the original contract, snapshot and required gate evidence. Rejection records the decision and blocks the task for explicit revalidation. Neither command starts a model session. See [workflow](docs/workflow.md) for checkpoint eligibility.
 
 The public CLI reports `isolated-execution-unsupported` and refuses production execution. `npm test` exercises managed state with fixtures. The shared Windows supervisor assigns a process to a Job Object at creation, monitors an independent deadline and controller heartbeat, and emits a receipt after the job drains. Production retains claims even when a worker-writable receipt looks valid. The fixed native write specimen uses the managed lifecycle and a one-shot launch seal in a control directory denied to sandboxed commands. Its result and remaining blocker are in the [execution engine report](docs/execution-engine-report.md).
 
@@ -85,11 +97,8 @@ node src/cli.ts task stale
 node src/cli.ts task reconcile probe-task reconciliation-input.json
 ```
 
-The disabled execution command is shown above so operators can recognize its fail-closed response. Production reconciliation records an investigation and holds ownership. Receipt files and an operator effects assertion do not authenticate historical termination. The test controller alone can abandon an in-memory fixture preparation before committing launch intent. Missing identity, files or directories do not refund a repair reservation.
+The execution command refuses unsupported modes. The supported b403 quality continuation is a historical, specimen-bound recovery. Other interrupted managed runs can retain ownership for investigation. Receipt files and an operator effects assertion do not authenticate historical termination. Missing identity, files or directories do not refund a repair reservation.
 
 Artifacts contain the final JSON, sanitized JSONL summaries, a separate sanitized diagnostics log, and process identity and termination records. The digest comes from the same bytes used for schema and event validation. SQLite records the contract hash, execution ID, Git HEAD when applicable, and a bounded digest of working-tree contents at execution and verification. Git snapshots cover tracked and untracked nonignored files, including uncommitted edits. Operator-supplied gate booleans apply to the separate manual bookkeeping workflow.
 
 Use local storage and an authorized operator account. Within one registry, durable claims serialize use of the same canonical temporary authentication home across projects. This database lock does not coordinate independent databases or external clients. The tested MXC policy applies to sandboxed commands. Job Objects supervise lifetime. Hard monetary caps, arbitrary build/test execution, unattended recovery and client use remain outside this milestone.
-#   b l i t z - a g e n t 
- 
- 

@@ -1,10 +1,12 @@
 # Codex Execution Engine implementation
 
 ## Milestone 4 controlled scope closeout
-The existing b403 acceptance completed after restoring the missing writer checkpoint without another model request, and only after guarded Windows tests and independent gate, skill, specialist and persisted-state verification. See [Milestone 4 closeout](milestone-4-closeout.md). b402 demonstrated strict V1 child completion but was originally held because the Code Mode envelope verifier rejected projected metadata; its historical outcome remains failed. The authenticated controlled-native path recognizes paired exec metadata including envelopes without projected children. This is not proof of complete nested-tool visibility or whole-process isolation. Production and concurrent execution remain disabled; Milestone 5 has not started.
+The b403 acceptance completed on its original task and execution after reviewed, quality-only recovery of a missing SQLite writer checkpoint. The guarded test suite now verifies persistence of writer evidence at the verifying transition before a separate SQLite reader consumes it. The independently rechecked closeout includes the original planner and writer, both native diagnostics, skill input, gate-input bindings, and all three passing gates. No new model request occurred during recovery or the project audit. b401 and b402 remain reviewed failures with ownership released. Code Mode envelope evidence leaves a nested-tool visibility limitation. Production and concurrent execution remain disabled. [Milestone 4 closeout](milestone-4-closeout.md) · [Project status audit](project-status-report.md)
 
 
-## Milestone 4 evidence
+## Historical Milestone 4 evidence before b403 closeout
+
+The following notes describe the state at each earlier attempt. The b403 result above supersedes statements about a held b401 claim or incomplete managed verification.
 
 ### Targeted completion follow-up
 
@@ -26,7 +28,7 @@ Live execution `15fb2e2a-d81a-4d31-bf35-125f681a757a` passed both MXC diagnostic
 
 Browser verification uses a fixed reviewed renderer, a dedicated profile and local DevTools. It does not navigate arbitrary project pages or execute model-authored scripts. MXC policy applies to sandboxed commands. The host-side verifier is constrained by its reviewed program and Job Object supervision. Neither establishes whole-process host isolation. Static artifact and DOM assertions do not replace human visual review where the contract requires it.
 
-## Current Windows status
+## Earlier Windows acceptance evidence
 
 Milestone 2 completed within the fixed disposable scope. Specimen `2a17c955`, execution `84b57e4a-f6dd-4166-8cdd-25e057246ef5`, persisted `succeeded` after 9,814 ms, nine validated JSONL events, zero unauthorized edits and a passing deterministic gate. Its claim was released. Specimen `2a17c954` remains an unresolved historical run.
 
@@ -90,7 +92,9 @@ All **45 tests passed on Windows** across the three safe categories: `npm run te
 
 No test-name filtering is used. The test preload denies subprocess targets outside its fixture allowlist and the unit test observes a rejected attempt to invoke the pinned launcher. Production launch functions and the production PowerShell script are separately tested for refusal. The fixture native helper holds and verifies the pinned Node executable and fixed mock worker bytes before process creation. Child-controller sources use only fixture or bookkeeping APIs. No real Codex executable, version query or model request was run. No credentials were read for the assessment or tests. The mock registry uses its own synthetic auth metadata.
 
-## Execution-boundary feasibility
+## Historical execution-boundary feasibility assessment
+
+The external-host and VM options below were evaluated during an earlier investigation. They were superseded by the locked native Windows direction and are outside the current roadmap.
 
 Read-only inventory found Windows 11 Home, x64, build 26300, an active hypervisor, 16 logical processors and about 15.4 GiB of RAM. Free space was about 16.7 GiB on C: and 258.6 GiB on D:. The host has JetBrains Node, Git and Edge. The WSL command exists, but no distro was registered for this user and the queried WSL, Virtual Machine Platform and Hypervisor Platform features reported disabled. No Windows Sandbox or Hyper-V management executable, Docker Desktop, VirtualBox or VMware tools were found in the queried command and standard install locations. An existing off-host worker was not verified. These observations do not establish that a virtual machine can be provisioned or that all software locations were searched.
 

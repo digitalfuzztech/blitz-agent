@@ -88,7 +88,7 @@ export async function superviseControlled(taskId: string, directory: string, pha
 }
 
 export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number, expectedInputHash: string,
-  progress: () => void, signal?: AbortSignal) {
+  progress: () => void, signal?: AbortSignal, token?: string) {
   assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
     deadlineMs <= 35_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
   const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
@@ -97,7 +97,7 @@ export async function superviseQuality(taskId: string, directory: string, gateId
     const task = JSON.parse(String(database.prepare('SELECT data FROM tasks WHERE id=?').get(taskId)?.data ?? 'null'))
     const run = task?.runs.at(-1)?.execution
     const project = JSON.parse(String(database.prepare('SELECT data FROM projects WHERE id=?').get(task?.projectId ?? '')?.data ?? 'null'))
-    assert(task?.state === 'verifying' && task.claim && run?.controlled?.phase === 'quality' &&
+    assert(task?.state === 'verifying' && typeof token === 'string' && task.claim?.token === token && run?.controlled?.phase === 'quality' &&
       run.controlled.qualityGate === gateId && directory === path.join(run.directory, run.controlled.phaseId) &&
       directoryIdentity(directory) === run.controlled.phaseIdentity && !project?.removed,
     'OWNERSHIP_CONFLICT', 'No matching persisted quality phase intent.')

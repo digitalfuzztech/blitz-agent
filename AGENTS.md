@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-This workspace implements the reusable factory core and the controlled Codex execution engine. Milestone 2 remediation uses disposable fixtures. Live execution is blocked until a per-project operating-system isolation boundary is verified. Client onboarding and unattended orchestration remain outside this scope. Preserve global Codex configuration and user data, the App Server daemon, installed skills and agents, and `.idea`.
+This workspace implements Milestones 1–4 within an approved synthetic Windows scope. Explicitly approved controlled execution uses the pinned CLI with one managed claim. Production execution, client onboarding, concurrent execution and unattended orchestration remain outside this scope. Preserve global Codex configuration and user data, the App Server daemon, installed skills and agents, and `.idea`.
 
 Inspect existing files and applicable instructions before changes. Preserve existing work. Do not initialize Git automatically; explain the need before introducing it in a later authorized stage.
 
@@ -34,4 +34,4 @@ Inspect existing files and applicable instructions before changes. Preserve exis
 - [Skill management](docs/skill-management.md): discovery and selective loading.
 - [Implementation roadmap](docs/implementation-roadmap.md): staged acceptance criteria.
 
-These documents describe requirements, not an implemented runtime. Validate installed versions and official documentation before relying on a capability. Record gaps explicitly instead of assuming Air, CLI or subagent APIs provide them.
+Use the [project status report](docs/project-status-report.md) to distinguish implemented capabilities, historical evidence and remaining requirements. Validate installed versions and official documentation before relying on a capability.

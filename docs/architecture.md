@@ -2,7 +2,7 @@
 
 ## Status
 
-This is an agreed design foundation. No runtime, registry, task store or integration has been implemented. Requirements below describe intended behavior; they do not assert available product APIs.
+This is the locked design. The implemented registry, task store and controlled native Windows runtime have passed Milestones 1–4 within their tested scopes. The component roles below also describe future behavior. See the [project status audit](project-status-report.md) for the boundary between verified implementation and planned capability.
 
 ## Component responsibilities
 
@@ -15,7 +15,8 @@ This is an agreed design foundation. No runtime, registry, task store or integra
 | Codex skills | Reusable shared expertise and project expertise | Relevant skills loaded progressively |
 | Codex CLI | Initial interface for authorized automation | Exact invocation, output and session semantics must be verified |
 | Codex SDK or App Server | Potential later interface for a demonstrated CLI gap | Neither is required now; do not operate the experimental daemon |
-| Factory policy and future state records | Project identity, lifecycle, dependencies, recovery, history and budgets | Start with minimal records; add infrastructure only with evidence |
+| TypeScript Factory Core and SQLite | Project identity, lifecycle, dependencies, recovery, history and budgets | Local registry with revision fencing and a single managed execution |
+| Windows MXC and Job Objects | Scoped command permissions and process-tree supervision | The tested command and process boundaries do not establish whole-process isolation |
 
 ## Coordination model
 
