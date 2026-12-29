@@ -79,6 +79,11 @@ console.log('CONTROLLED_MXC_OK');
   # execution for the single writer and plans which cannot delegate.
   $argsList += @('exec')
   if ($role -ceq '--no-subagents') { $argsList += '--ephemeral' }
+  else {
+    # This pinned binary's bundled catalog declares V1 for this model.
+    # V2 wait payloads lack child-scoped status.
+    $argsList += @('--model','gpt-5.6-luna')
+  }
   $argsList += @($role,'--no-read-memories','--web-search','disabled','--disable','multi_agent_v2',
     '--disable','hooks','--disable','plugins','--disable','apps','--disable','skill_mcp_dependency_install',
     '--ignore-rules','-c','skills.bundled.enabled=false','-c','skills.include_instructions=false','-c','agents.max_depth=1',

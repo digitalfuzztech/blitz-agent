@@ -158,11 +158,12 @@ export async function supervise(..._blockedArguments: unknown[]): Promise<never>
 
 // Persist event metadata, never model messages, tool arguments or raw stderr.
 export function assess(capture: Capture, directory: string, schema: any, writable = false,
-  planning?: { specialists: 0 | 1 }) {
+  planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean }) {
   const events: Record<string, unknown>[] = []
   let malformed = false
   let unexpected = false
   let sessionId: string | null = null
+  let startedTurns = 0
   let completed = 0
   let lastType: unknown
   let finalEvent: string | null = null
@@ -177,7 +178,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   const localTools = new Set(['apply_patch', 'shell_command', 'exec_command', 'local_shell', 'write_stdin'])
   const itemTypes = ['agent_message', 'reasoning',
     ...(writable || planning ? ['command_execution', 'todo_list'] : []), ...(writable ? ['file_change'] : [])]
-  const delegates = delegationEvidence(planning?.specialists ?? 0)
+  const delegates = delegationEvidence(planning?.specialists ?? 0, planning?.requireIdentifiedStatus)
   const safeName = (value: unknown) => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,95}$/.test(value)
     ? value : 'unrecognized'
   const protocolStatus = (value: unknown) =>
@@ -199,8 +200,13 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
       const known = ['thread.started', 'turn.started', 'turn.completed', 'turn.failed',
         'item.started', 'item.updated', 'item.completed', 'error'].includes(event.type)
       if (!known || ['error', 'turn.failed'].includes(event.type)) unexpected = true
-      if (event.type === 'thread.started' && typeof event.thread_id === 'string' &&
-          /^[0-9a-f-]{36}$/i.test(event.thread_id)) sessionId = event.thread_id
+      if (event.type === 'thread.started') {
+        if (planning?.requireIdentifiedStatus && (sessionId || events.length)) unexpected = true
+        else if (typeof event.thread_id === 'string' && /^[0-9a-f-]{36}$/i.test(event.thread_id)) sessionId = event.thread_id
+      }
+      if (event.type === 'turn.started') startedTurns++
+      if (planning?.requireIdentifiedStatus && event.type.startsWith('item.') &&
+          (startedTurns !== 1 || completed !== 0 || !sessionId)) unexpected = true
       if (event.type === 'turn.completed') {
         completed++
         usage = Object.fromEntries(['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens']
@@ -254,6 +260,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     } catch { malformed = true }
   }
   if (execEnvelopes.size) rejectItem('tool_call', 'exec')
+  if (planning?.requireIdentifiedStatus && (startedTurns !== 1 || !sessionId)) unexpected = true
   const delegation = delegates.summary()
   if (delegation.pending || delegation.spawned !== delegation.completed) rejectItem('collab_tool_call')
   if (delegates.hasOpenActivity()) rejectItem('sub_agent_activity')
@@ -298,6 +305,7 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     sessionId, usage, eventCount: events.length, malformed, outputState, overflow: capture.overflow,
     terminalCompleted: completed === 1 && lastType === 'turn.completed', finalMatchesEvent: matches,
     unexpectedItemTypes: [...unexpectedItemTypes], unexpectedToolNames: [...unexpectedToolNames], delegation,
+    ...(planning?.requireIdentifiedStatus ? { delegationPolicy: 'targeted-child-status' } : {}),
     effectsUncertain: malformed || unexpected || ['unreconciled', 'timeout', 'overflow', 'cancelled',
       'controller-lost', 'heartbeat-lost', 'missing-final-event'].includes(outcome) ||
       (outcome === 'process-failed' && (completed !== 1 || lastType !== 'turn.completed')),

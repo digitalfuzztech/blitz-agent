@@ -1,0 +1,10 @@
+{
+  "id": "disclosure-label",
+  "scope": "project",
+  "revision": "1",
+  "sha256": "f92567d1c3b2b2e7e3bcc468341010c65276ef838752fbf72c7293ee174483a8",
+  "gate": "browser",
+  "rationale": "Reviewed instructions relevant to required gate browser",
+  "loading": "verified-local-instruction-read",
+  "appliedByLiveWriter": false
+}

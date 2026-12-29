@@ -1,0 +1,22 @@
+{
+  "durationMs": 987,
+  "receipt": {
+    "executionId": "quality-build",
+    "pid": 4924,
+    "created": "134430044924597747",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "build": {
+    "file": "faq.html",
+    "sha256": "b15af6a54aaba52c75035290fbed473c5c2c4f38356a38cb3b30aeab2a273155"
+  }
+}

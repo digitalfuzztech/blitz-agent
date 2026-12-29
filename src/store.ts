@@ -622,12 +622,12 @@ export class FactoryStore {
               (planLimits.specialist === 'required'
                 ? 'This acceptance explicitly requires exactly one native read-only specialist. Spawn one for a separable question, inherit the current model and permissions, and use only the minimum task context. Wait for actual completion and integrate its findings in specialists.'
                 : 'You may use one native read-only exploration specialist only for a genuinely separable question. If used, wait for actual completion and integrate the findings in specialists.') +
-              ' Never spawn a second specialist or delegate further. If spawning fails, do not retry or invent a specialist. In context, report one sanitized failure category (missing parent thread/rollout, thread limit, invalid arguments, permission, authentication, or unknown). Do not include raw errors or identifiers.'
+              ' Use native V1 wait_agent with targets containing exactly the ID returned by spawn_agent. Wait until that exact target reports completed. An empty wait or notification cannot substitute for its status. Never spawn a second specialist or delegate further. If spawning fails, do not retry or invent a specialist. In context, report one sanitized failure category (missing parent thread/rollout, thread limit, invalid arguments, permission, authentication, or unknown). Do not include raw errors or identifiers.'
           ].join('\n')
           const planningSchema = Buffer.from(JSON.stringify(developmentPlanSchema))
           const result = await stage('plan', planningSchema, prompt)
           const assessment = assess(result.capture, result.directory, developmentPlanSchema, false,
-            { specialists: execution.controlled!.specialists })
+            { specialists: execution.controlled!.specialists, requireIdentifiedStatus: true })
           const unchanged = isDeepStrictEqual(takeSnapshot(), execution.initial)
           record(current => current.controlled!.phases.push({ id: result.phaseId, phase: 'plan',
             result: { ...assessment, trusted: result.authenticated, unchanged, receipt: result.capture.receipt } }))

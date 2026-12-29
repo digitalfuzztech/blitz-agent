@@ -19,6 +19,8 @@ Optional `skill_catalogue` entries index provenance, approval status, revision, 
 
 Use `node src/cli.ts workflow verify <project-id> <approved-input.json>` for an explicitly approved non-model verification task. It uses the same native diagnostics, gate supervisor, durable evidence and ownership rules. Retrying a safely failed verification requires the same task ID and consumes the task's repair budget.
 
+Managed delegation requires a targeted V1 wait with the spawned child's completed status. `node tests/run-quality-tool-preflight.ts` exercises the final quality tools and approved skill material with no model request or registry claim. The current b401 claim remains held because its Git index no longer matches the recorded source manifest.
+
 For an explicitly approved synthetic project, register its Git source and worktree with a `controlled_native` v1 contract. The current supported layout is `.factory-tmp/native-test-*/`, with separate `source`, `worktrees`, `controller`, `sibling` and `scratch` directories. The contract lists existing files approved for edits and required SHA-256 gates. Keep the dedicated temporary Codex home outside the project.
 
 ```powershell

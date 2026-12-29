@@ -1,11 +1,11 @@
 // Wire format for native Codex exec rust-v0.180.0 collaboration items.
-export function delegationEvidence(limit: 0 | 1) {
-  const open = new Map<string, string>()
+export function delegationEvidence(limit: 0 | 1, requireIdentifiedStatus = false) {
+  const open = new Map<string, { tool: string; receiver?: string }>()
   const seen = new Set<string>()
   let specialist: string | undefined
   let finished = false
   let activity: { id: string; waitId: string | null; paired: boolean; completed: boolean } | null = null
-  const activeWait = () => [...open].find(([, tool]) => tool === 'wait')?.[0] ?? null
+  const activeWait = () => [...open].find(([, call]) => call.tool === 'wait')?.[0] ?? null
   const id = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)
 
   return {
@@ -54,11 +54,14 @@ export function delegationEvidence(limit: 0 | 1) {
           (tool === 'spawn_agent' ? !!specialist : !specialist || (!waitWithoutReceiver && receivers[0] !== specialist)) ||
           (tool === 'close_agent' && !finished)) return false
         seen.add(item.id)
-        open.set(item.id, tool)
+        open.set(item.id, { tool, receiver: receivers[0] })
         return true
       }
-      if (event.type !== 'item.completed' || open.get(item.id) !== tool ||
+      const started = open.get(item.id)
+      if (event.type !== 'item.completed' || started?.tool !== tool ||
         item.status !== 'completed' || (!waitWithoutReceiver && receivers.length !== 1)) return false
+      if (requireIdentifiedStatus && tool !== 'spawn_agent' && started.receiver !== receivers[0]) return false
+      if (requireIdentifiedStatus && tool === 'spawn_agent' && started.receiver && started.receiver !== receivers[0]) return false
       open.delete(item.id)
       if (tool === 'spawn_agent') {
         if (specialist) return false
@@ -70,10 +73,17 @@ export function delegationEvidence(limit: 0 | 1) {
           // The V2 wait record may only be analytics. Require both an actual
           // paired completion INSIDE this wait and an empty status map; an
           // explicit failed/running state must not be overridden by activity.
-          const v2Completed = states !== null && typeof states === 'object' && !Array.isArray(states) &&
+          const targetedCompletion = status === 'completed' && (!requireIdentifiedStatus ||
+            started.receiver === specialist && receivers[0] === specialist)
+          // Kept for the already recorded historical protocol fixtures. Live
+          // decisions require the identified V1 status path.
+          const v2Completed = !requireIdentifiedStatus && states !== null && typeof states === 'object' && !Array.isArray(states) &&
             stateIds.length === 0 && activity?.paired === true &&
             activity.completed && activity.waitId === item.id
-          if (status === 'completed' || v2Completed) finished = true
+          if (targetedCompletion || v2Completed) finished = true
+          else if (requireIdentifiedStatus && waitWithoutReceiver && stateIds.length === 0 &&
+            states !== null && typeof states === 'object' && !Array.isArray(states)) return true
+          else if (requireIdentifiedStatus && (status === 'completed' || finished)) return false
           else if (!['pending_init', 'running'].includes(status)) return false
         }
       }

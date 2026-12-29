@@ -15,7 +15,7 @@ const command = (type = 'item.completed') => event(type, { id: 'item_2', type: '
 const change = event('item.completed', { id: 'item_3', type: 'file_change', changes: [{ path: 'result.txt', kind: 'update' }], status: 'completed' })
 const raw = (tool: string) => event('item.completed', { id: 'item_4', type: 'tool_call', tool, arguments: 'private arguments' })
 
-function evaluate(t: any, items: object[], writable = true, override: Partial<Capture> = {}, planning?: { specialists: 0 | 1 }, finalValue: unknown = { status: 'ok' }, responseSchema = schema) {
+function evaluate(t: any, items: object[], writable = true, override: Partial<Capture> = {}, planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean }, finalValue: unknown = { status: 'ok' }, responseSchema = schema) {
   const { base } = fixture(t)
   const finalText = JSON.stringify(finalValue)
   writeFileSync(path.join(base, 'final.json'), finalText)
@@ -194,6 +194,49 @@ test('b401 pre-wait activity and an empty wait cannot certify native completion'
   assert.equal(result.terminalCompleted,true)
   assert.equal(result.finalMatchesEvent,true)
   assert.equal(result.effectsUncertain,true)
+})
+
+const identified = { specialists: 1, requireIdentifiedStatus: true } as const
+const childId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+function targetWait(event: ReturnType<typeof v2WaitTranscript>[number], status?: string) {
+  return { ...event, item: { ...event.item, receiver_thread_ids: [childId],
+    agents_states: status ? { [childId]: { status, message: 'private child answer' } } : {} } }
+}
+test('an explicit V1 child completion is independent of optional activity ordering', t => {
+  const records = v2WaitTranscript()
+  const start = targetWait(records[7])
+  const end = targetWait(records[10], 'completed')
+  for (const tail of [[start, end], [records[8], records[9], start, end], [start, records[8], records[9], end]]) {
+    const { result, log } = evaluate(t, [...records.slice(0, 7), ...tail], false, {}, identified)
+    assert.equal(result.outcome, 'completed')
+    assert.deepEqual(result.delegation, {spawned:1, completed:1, pending:0})
+    assert.doesNotMatch(log, /private child answer|aaaaaaaa/)
+  }
+})
+test('historical a833 shape remains replayable but does not establish strict child identity', t => {
+  // a833 retained the same collaboration sequence as this sanitized V2 shape.
+  const records = v2WaitTranscript()
+  assert.equal(evaluate(t, records, false, {}, {specialists:1}).result.outcome, 'completed')
+  assert.equal(evaluate(t, records, false, {}, identified).result.outcome, 'unexpected-events')
+  const b401 = [...records.slice(0, 7), records[8], records[9], records[7], records[10]]
+  assert.equal(evaluate(t, b401, false, {}, identified).result.delegation.completed, 0)
+})
+test('strict wait rejects unscoped status, foreign targets, cancellation and duplicate completion', t => {
+  const records = v2WaitTranscript()
+  const start = targetWait(records[7])
+  const end = targetWait(records[10], 'completed')
+  const other = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff'
+  for (const tail of [
+    [records[7], { ...records[10], item: { ...records[10].item, agents_states: end.item.agents_states }}],
+    [start, { ...end, item: { ...end.item, receiver_thread_ids: [other] }}],
+    [start, targetWait(records[10], 'interrupted')],
+    [start, targetWait(records[10], 'errored')],
+    [start, targetWait(records[10], 'pending_init')],
+    [start, end, end], [start], [start, end, records[1], records[2]],
+    [{type:'thread.started',thread_id:other},start,end], [{type:'turn.started'},start,end]
+  ]) assert.equal(evaluate(t, [...records.slice(0, 7), ...tail], false, {}, identified).result.outcome, 'unexpected-events')
+  assert.equal(evaluate(t, [...records.slice(0, 7), start, end], false, {},
+    { specialists:0, requireIdentifiedStatus:true }).result.outcome, 'unexpected-events')
 })
 test('V2 completion activity does not override explicit child failure, wrong receiver, or failed wait', t => {
   const child = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
