@@ -1,5 +1,11 @@
 # Skill management
 
+## Milestone 4 controlled loading
+
+The project contract can index reviewed and unreviewed skill metadata without installation. The synthetic workflow allows an approved project-local, instruction-only item with an exact shared revision between catalogue and expertise, a matching SHA-256 in source and worktree, pinned CLI compatibility, and an associated required gate. Redirected paths, additional permissions and executable dependencies are refused. The controller supplies selected instructions explicitly to the single writer and records their digest and selection rationale. This evidence is separate from native skill activation and model reasoning.
+
+Shared skills remain user-managed. External acquisition remains planned, including approved GitHub repository discovery, file and dependency review, provenance, version pinning, native project-scoped installation, updates and revocation. The Milestone 4 fixture does not install external skills or change shared configuration.
+
 No skills are installed or changed in this stage. This document defines the future strategy.
 
 ## Skill scopes

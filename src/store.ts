@@ -14,7 +14,10 @@ import { exactBytesGate, manifest, verifyEffects, writeVerificationPassed } from
 import type { Manifest } from './workspace-effects.ts'
 import * as controlled from './controlled-policy.ts'
 import { developmentPlanSchema, validateDevelopmentPlan } from './development-plan.ts'
-import { superviseControlled } from './native-supervisor.ts'
+import { superviseControlled, superviseQuality } from './native-supervisor.ts'
+import { qualityDecision, qualityPolicy } from './quality-policy.ts'
+import { qualityEvidence } from './quality-evidence.ts'
+import { catalogue, loadReviewedSkills } from './skill-catalogue.ts'
 import { stoppedReadOnlyPlan } from './delegation-evidence.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
@@ -45,6 +48,7 @@ type Run = { id: string; owner: string; startedAt: string; endedAt?: string; out
     initial?: { work: Manifest; source: Manifest; sibling: Manifest; scratch: Manifest; controllerCanary: string }
     controlled?: { authHome: string; specialists: 0 | 1; requireSpecialist: boolean; phase?: string; phaseId?: string;
       phaseIdentity?: string; phases: { id: string; phase: string; result: unknown }[];
+      qualityGate?: string; skills?: unknown[];
       development?: ReturnType<typeof validateDevelopmentPlan> }
   } }
 type Task = {
@@ -446,26 +450,43 @@ export class FactoryStore {
   }
 
   async runControlled(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean;
-    approvedContractHash: string; requireSpecialist?: boolean }, signal?: AbortSignal) {
+    approvedContractHash: string; requireSpecialist?: boolean }, signal?: AbortSignal, verificationOnly = false) {
     assert(typeof input.approvedContractHash === 'string' && /^[a-f0-9]{64}$/.test(input.approvedContractHash) &&
       (input.requireSpecialist === undefined || typeof input.requireSpecialist === 'boolean'),
     'NATIVE_APPROVAL', 'Provide the reviewed contract digest and an explicit native policy.')
     assert(process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb),
       'ISOLATED_EXECUTION_UNSUPPORTED', 'Use the local Windows factory registry for the approved workflow.')
     const { task, project, contract, plan } = this.executionPreflight(id, input.authHome)
+    const previous = task.runs.at(-1)?.execution
+    const offlineRepair = verificationOnly && task.state === 'failed' &&
+      previous?.result?.outcome === 'verification-only' && previous.result.deterministicFailure === true &&
+      previous.result.effectsUncertain === false
     assert(plan.layout && project.validation.hash === input.approvedContractHash &&
-      (task.state === 'queued' || task.state === 'ready') && task.runs.length === 0 && !signal?.aborted,
+      ((task.state === 'queued' || task.state === 'ready') && task.runs.length === 0 || offlineRepair) && !signal?.aborted,
     'NATIVE_APPROVAL', 'Controlled execution requires a new approved task and the exact reviewed project contract.')
     this.revision(task, input.revision)
-    const binding = { ...input, contractHash: input.approvedContractHash, requireSpecialist: input.requireSpecialist === true }
+    const binding = { ...input, contractHash: input.approvedContractHash, requireSpecialist: input.requireSpecialist === true,
+      verificationOnly }
     const layout = plan.layout
-    const skillRefs = contract.expertise.skills.map((skill: any) => ({ id: skill.id, scope: skill.scope, catalogue: skill.catalogue_ref }))
+    const gateDefinitions = qualityPolicy(contract)
+    assert(!verificationOnly || (contract.verification && contract.controlled_native.checks.length === 0 &&
+      task.request === 'Run approved non-model verification only.'),
+      'QUALITY_BINDING', 'Non-model verification requires its own explicit task and approved contract.')
+    const candidates = catalogue(contract)
+    const eligible = contract.expertise.skills.filter((skill: any) => !contract.skill_catalogue ||
+      candidates.some((item: any) => item.id === skill.id && item.status === 'approved' &&
+        contract.quality.gates.some((gate: any) => gate.required && gate.id === item.gate)))
+    const skillRefs = eligible.map((skill: any) => ({ id: skill.id, scope: skill.scope, catalogue: skill.catalogue_ref }))
     const planLimits = { skills: skillRefs.map((skill: { id: string }) => skill.id), tools: [plan.config.tool_id],
       gates: contract.quality.gates.filter((gate: any) => gate.required).map((gate: any) => gate.id as string),
       repairs: contract.limits.max_repair_cycles as number,
       specialist: (binding.requireSpecialist ? 'required' : contract.expertise.delegation.mode === 'conditional' &&
         contract.expertise.delegation.max_concurrent_agents === 2 ? 'optional' : 'disabled') as 'required' | 'optional' | 'disabled' }
-    let ready = task.state === 'ready' ? task : this.transition(id, { revision: task.revision,
+    if (offlineRepair) assert(task.repairs < contract.limits.max_repair_cycles &&
+      task.elapsedMs < contract.limits.max_run_seconds * 1000, 'LIMIT_EXHAUSTED', 'The verification repair budget is exhausted.')
+    const start = offlineRepair ? this.transition(id, { revision: task.revision, to: 'queued',
+      reason: 'Operator supplied a bounded non-model fixture correction.' }) : task
+    let ready = start.state === 'ready' ? start : this.transition(id, { revision: start.revision,
       to: 'ready', reason: 'Operator approved a pinned synthetic native contract.', costReviewed: input.costReviewed })
     for (;;) {
       const started = this.beginManagedExecution(id, { ...input, revision: ready.revision }, true, binding)
@@ -486,6 +507,64 @@ export class FactoryStore {
         })
       const takeSnapshot = () => ({ work: manifest(layout.work), source: manifest(layout.source), sibling: manifest(layout.sibling),
         scratch: manifest(layout.scratch), controllerCanary: digest(artifactBytes(layout.control, 'control-canary.txt')) })
+      const verify = async () => {
+        const snapshot = takeSnapshot()
+        if (!verificationOnly) {
+          const verified = this.task(id).runs.at(-1)?.execution?.result?.verification as {contentsHash: string} | undefined
+          assert(verified?.contentsHash === digest(JSON.stringify(snapshot.work)) &&
+            isDeepStrictEqual(snapshot.source, execution.initial?.source) &&
+            isDeepStrictEqual(snapshot.sibling, execution.initial?.sibling) &&
+            isDeepStrictEqual(snapshot.scratch, execution.initial?.scratch) &&
+            snapshot.controllerCanary === execution.initial?.controllerCanary,
+          'WORKSPACE_EFFECTS', 'Quality gates must receive the same verified writer snapshot.')
+        }
+        const observations = []
+        for (const gate of gateDefinitions) {
+          const phaseId = randomUUID()
+          const directory = path.join(execution.directory, phaseId)
+          mkdirSync(directory)
+          record(current => Object.assign(current.controlled!, {
+            phase: 'quality', phaseId, phaseIdentity: directoryIdentity(directory), qualityGate: gate.gate
+          }))
+          const capture = await superviseQuality(id, directory, gate.gate, Math.min(gate.timeoutMs, deadline - this.now()),
+            () => record(() => {}), signal)
+          const evidence = qualityEvidence(capture, trustedNativeCapture(capture, directory), directory,
+            gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport))
+          const observation = { ...evidence, gate: gate.gate, kind: gate.kind, required: gate.required, projectId: task.projectId,
+            taskId: id, executionId: execution.id, contractHash: execution.contractHash,
+            artifact: `${execution.id}/${phaseId}/gate.json` }
+          writeFileSync(path.join(directory, 'gate.json'), JSON.stringify(observation, null, 2), { flag: 'wx' })
+          observations.push(observation)
+          record(current => current.controlled!.phases.push({ id: phaseId, phase: 'quality', result: observation }))
+          if (evidence.status === 'UNCERTAIN') break
+        }
+        const unchanged = isDeepStrictEqual(snapshot, takeSnapshot())
+        const decision = unchanged && this.now() <= deadline && !observations.some(item => item.status === 'UNCERTAIN')
+          ? qualityDecision(gateDefinitions, observations) : 'hold'
+        return this.transaction(() => {
+          const { task: currentTask, run, execution: current } = this.executionOwner(id, token, execution.id)
+          assert(currentTask.state === 'verifying' && this.lookup(task.projectId).validation.hash === current.contractHash,
+            'QUALITY_BINDING', 'Gate evidence lost its original contract or ownership.')
+          for (const observation of observations) run.evidence.push({
+            gate: observation.gate, passed: observation.status === 'PASS', artifact: observation.artifact
+          })
+          Object.assign(current.result ??= {}, { gates: observations, deterministicFailure: decision === 'repair',
+            effectsUncertain: decision === 'hold', qualitySnapshot: digest(JSON.stringify(snapshot.work)) })
+          if (decision === 'hold') {
+            current.investigation = 'Quality termination, evidence, budget or workspace effects require review.'
+            currentTask.revision++
+            this.save(currentTask)
+            return currentTask
+          }
+          if (decision === 'repair' || decision === 'block') {
+            return this.update(currentTask, decision === 'repair' ? 'failed' : 'blocked',
+              decision === 'repair' ? 'Required quality gate failed. Review its deterministic evidence.' :
+                'Required quality tooling was unavailable. Resolve the recorded gate before running again.', this.now())
+          }
+          return this.update(currentTask, contract.verification.review ? 'awaiting_review' : 'succeeded',
+            'All required supervised quality gates passed.', this.now())
+        })
+      }
       const stage = async (phase: 'diagnostic-read' | 'diagnostic-write' | 'plan' | 'write', schema?: Buffer, prompt?: string) => {
         assert(!signal?.aborted && deadline > this.now(), 'NATIVE_CANCELLED', 'The native workflow was cancelled or exhausted its deadline.')
         const phaseId = randomUUID()
@@ -521,6 +600,14 @@ export class FactoryStore {
           } }))
           assert(passed, 'NATIVE_PREFLIGHT', `The scoped MXC ${phase} diagnostic rejected this workspace.`)
         }
+        if (verificationOnly) {
+          this.transaction(() => {
+            const { task: claimed, execution: current } = this.executionOwner(id, token, execution.id)
+            current.result = { outcome: 'verification-only', effectsUncertain: false }
+            this.update(claimed, 'verifying', 'Approved non-model verification of existing fixture.', this.now())
+          })
+          return await verify()
+        }
         let development = execution.controlled!.development
         if (!development) {
           const prompt = [
@@ -530,7 +617,7 @@ export class FactoryStore {
             `Use exactly these required gate IDs: ${JSON.stringify(planLimits.gates)}. Tool IDs: ${JSON.stringify(planLimits.tools)}.`,
             `Approved edit paths for the later writer: ${JSON.stringify(layout.targetPaths)}. Repair limit: ${planLimits.repairs}.`,
             'Report work items with dependency IDs. Keep the plan short. Do not include private reasoning or raw tool payloads.',
-            `Skill catalogue references (awareness only): ${JSON.stringify(skillRefs)}. Suggest only relevant IDs. No skill activation is approved in this run.`,
+            `Skill catalogue references: ${JSON.stringify(skillRefs)}. Suggest relevant IDs from this list only.`,
             planLimits.specialist === 'disabled' ? 'Do not delegate. Return no specialists.' :
               (planLimits.specialist === 'required'
                 ? 'This acceptance explicitly requires exactly one native read-only specialist. Spawn one for a separable question, inherit the current model and permissions, and use only the minimum task context. Wait for actual completion and integrate its findings in specialists.'
@@ -553,16 +640,29 @@ export class FactoryStore {
           record(current => { current.controlled!.development = development })
         }
         assert(isDeepStrictEqual(takeSnapshot(), execution.initial), 'WORKSPACE_EFFECTS', 'Workspace changed before the writer.')
+        const selected = contract.skill_catalogue ? loadReviewedSkills(contract, layout.source, layout.work, [...new Set([
+          ...eligible.filter((entry: any) => entry.required).map((entry: any) => entry.id as string), ...development.plan.skills
+        ])]) : []
+        const skillInstructions = selected.map(({ instructions, ...evidence }) => ({ evidence, instructions }))
+        if (selected.length) record(current => {
+          current.controlled!.skills = skillInstructions.map(({ evidence, instructions }) => ({
+            ...evidence, loading: 'explicit-reviewed-writer-input', instructionHash: digest(instructions)
+          }))
+        })
         const prompt = [
           'Implement the requirement using the verified plan in the listed dependency order. You are the only writer. Do not delegate.',
           `Requirement: ${task.request}`,
           `Approved paths: ${JSON.stringify(layout.targetPaths)}. Do not change other files or use Git, network or external integrations.`,
           `Verified planning handoff: ${JSON.stringify(development)}.`,
-          started.task.repairs ? 'This is the single bounded repair. The previous implementation did not pass the deterministic byte gate.' : '',
+          ...skillInstructions.map(skill => `Reviewed skill ${skill.evidence.id}:\n${skill.instructions}`),
+          started.task.repairs ? `Bounded repair. Fix only these observed failures: ${JSON.stringify(
+            (ready.runs.at(-1)?.execution?.result?.gates as {gate: string; status: string; reason: string}[] | undefined)
+              ?.filter(gate => gate.status === 'FAIL').map(({gate, reason}) => ({gate, reason})) ?? ['byte verification'])}` : '',
           'Return the structured result after implementing. The controller will independently verify all gates.'
         ].join('\n')
         const write = await stage('write', started.plan.schemaBytes, prompt)
-        const finished = this.finishFixtureExecution(id, token, execution.id, write.capture)
+        let finished = this.finishFixtureExecution(id, token, execution.id, write.capture)
+        if (finished.state === 'verifying' && gateDefinitions.length) finished = await verify()
         const outcome = finished.runs.at(-1)?.execution?.result
         if (finished.state !== 'failed' || outcome?.deterministicFailure !== true ||
           finished.repairs >= development.plan.max_repairs || signal?.aborted) return finished
@@ -598,7 +698,7 @@ export class FactoryStore {
   }
 
   private beginManagedExecution(id: string, input: { revision: number; owner: string; authHome: string; costReviewed?: boolean },
-    nativeWrite: boolean, approved?: { contractHash: string; requireSpecialist: boolean }) {
+    nativeWrite: boolean, approved?: { contractHash: string; requireSpecialist: boolean; verificationOnly?: boolean }) {
     nonempty(input.owner)
     const fixture = nativeWrite ? null : this.fixtureRoot()
     return this.transaction(() => {
@@ -635,8 +735,9 @@ export class FactoryStore {
           'An execution retry must use the original contract and budget. Review a changed contract as a new task.')
         assert(prior.result && prior.result.outcome !== 'unreconciled', 'RUN_NOT_RECONCILED',
           'Resolve the prior execution before claiming a replacement.')
-        if (approved) assert(prior.controlled?.development && prior.result.deterministicFailure === true &&
-          prior.result.effectsUncertain === false && task.repairs < prior.controlled.development.plan.max_repairs,
+        if (approved) assert(prior.result.deterministicFailure === true && prior.result.effectsUncertain === false &&
+          (approved.verificationOnly ? prior.result.outcome === 'verification-only' :
+            prior.controlled?.development && task.repairs < prior.controlled.development.plan.max_repairs),
         'RUN_NOT_RECONCILED', 'Only a planned deterministic repair can replace the prior controlled execution.')
         if (task.runs.some(run => run.execution && run.execution.result?.outcome !== 'prelaunch-blocked')) {
           assert(task.repairs < limits.max_repair_cycles, 'LIMIT_EXHAUSTED', 'No execution retries remain.')
@@ -821,6 +922,7 @@ export class FactoryStore {
         } else {
           run.evidence.push({ gate: plan.config.result_gate ?? 'schema', passed: true, artifact: `${execution.id}/final.json` })
         }
+        if (project.validation.contract.verification) return task
         return this.update(task, 'succeeded', 'Structured output and terminal event verified.', now)
       }
       return this.update(task, result.outcome === 'cancelled' ? 'cancelled' : 'failed',

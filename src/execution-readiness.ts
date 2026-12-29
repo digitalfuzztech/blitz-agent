@@ -92,7 +92,8 @@ export function executionConfiguration(root: string, contract: any) {
     contract.security.read_roots.some((entry: string) => contains(canonical(entry, true), cwd.path)),
   'EXECUTION_PATH', 'The execution and writable roots must stay within their declared project allocations.')
   const required = contract.quality.gates.filter((gate: any) => gate.required)
-  assert(layout ? required.some((gate: any) => gate.id === config.result_gate && gate.command_ref === null) :
+  assert(layout ? required.some((gate: any) => gate.id === config.result_gate &&
+    (gate.command_ref === null || contract.verification)) :
     config.result_gate === null ? required.length === 0 :
     required.length === 1 && required[0].id === config.result_gate && required[0].command_ref === null,
   'EXECUTION_GATES', 'Only an explicitly bound structured-output procedure is supported by the probe adapter.')

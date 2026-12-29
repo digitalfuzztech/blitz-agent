@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { utimesSync, writeFileSync } from 'node:fs'
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,9 +10,10 @@ import type { Capture, ProcessIdentity } from './execution-adapter.ts'
 import * as native from './native-acceptance-policy.ts'
 import pathWin from 'node:path/win32'
 import { canonical } from './contract.ts'
-import { isolatedHome } from './execution-adapter.ts'
+import { artifactBytes, isolatedHome } from './execution-adapter.ts'
 import { controllerDb, controlledLayout } from './controlled-policy.ts'
 import { loadContract } from './contract.ts'
+import { qualityPolicy } from './quality-policy.ts'
 
 const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
 const max = 1024 * 1024
@@ -84,6 +85,37 @@ export async function superviseControlled(taskId: string, directory: string, pha
   writeFileSync(path.join(directory, 'controller.heartbeat'), '', { flag: 'wx' })
   return superviseJob(directory, spec.work, 'controlled-native-job.ps1', 'FACTORY_CONTROLLED_JOB',
     spec, deadlineMs, proof, progress, signal)
+}
+
+export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number,
+  progress: () => void, signal?: AbortSignal) {
+  assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
+    deadlineMs <= 35_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
+  const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
+  let spec
+  try {
+    const task = JSON.parse(String(database.prepare('SELECT data FROM tasks WHERE id=?').get(taskId)?.data ?? 'null'))
+    const run = task?.runs.at(-1)?.execution
+    const project = JSON.parse(String(database.prepare('SELECT data FROM projects WHERE id=?').get(task?.projectId ?? '')?.data ?? 'null'))
+    assert(task?.state === 'verifying' && task.claim && run?.controlled?.phase === 'quality' &&
+      run.controlled.qualityGate === gateId && directory === path.join(run.directory, run.controlled.phaseId) &&
+      directoryIdentity(directory) === run.controlled.phaseIdentity && !project?.removed,
+    'OWNERSHIP_CONFLICT', 'No matching persisted quality phase intent.')
+    const loaded = loadContract(project.root)
+    assert(loaded.status === 'valid' && loaded.hash === run.contractHash, 'CONTRACT_CHANGED', 'Quality contract changed.')
+    const layout = controlledLayout(project.root, loaded.contract)
+    const gate = qualityPolicy(loaded.contract).find(entry => entry.gate === gateId)
+    assert(gate && deadlineMs <= gate.timeoutMs && path.dirname(run.directory) === loaded.contract.reporting.artifact_root,
+      'QUALITY_BINDING', 'Quality gate is not covered by the registered binding.')
+    writeFileSync(path.join(directory, 'gate-input.json'), artifactBytes(layout.work, loaded.contract.verification.input), { flag: 'wx' })
+    spec = { kind: gate.kind, expected: loaded.contract.verification.expected,
+      viewports: loaded.contract.quality.browser_matrix.map((entry: any) => entry.viewport),
+      workerHash: digest(readFileSync(new URL('./quality-worker.ts', import.meta.url))) }
+  } finally { database.close() }
+  const proof = randomBytes(32).toString('hex')
+  writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
+  writeFileSync(path.join(directory, 'controller.heartbeat'), '', { flag: 'wx' })
+  return superviseJob(directory, directory, 'quality-job.ps1', 'FACTORY_QUALITY_JOB', spec, deadlineMs, proof, progress, signal)
 }
 
 async function superviseJob(directory: string, cwd: string, script: string, envKey: string, spec: object,

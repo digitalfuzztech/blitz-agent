@@ -185,6 +185,16 @@ test('empty V2 wait cannot certify absent, unpaired, delayed, or mismatched comp
     assert.equal(result.effectsUncertain, true)
   }
 })
+test('b401 pre-wait activity and an empty wait cannot certify native completion', t => {
+  const trace = v2WaitTranscript()
+  const items = [...trace.slice(0,7), trace[8], trace[9], trace[7], trace[10]]
+  const {result} = evaluate(t, items, false, {}, {specialists:1})
+  assert.deepEqual(result.delegation,{spawned:1,completed:0,pending:0})
+  assert.deepEqual(result.unexpectedToolNames,['wait'])
+  assert.equal(result.terminalCompleted,true)
+  assert.equal(result.finalMatchesEvent,true)
+  assert.equal(result.effectsUncertain,true)
+})
 test('V2 completion activity does not override explicit child failure, wrong receiver, or failed wait', t => {
   const child = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
   const items = v2WaitTranscript()

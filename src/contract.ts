@@ -159,7 +159,9 @@ export function loadContract(root: string): ContractResult {
     } else if (capability.required) blockers.push(`Verify capability: ${capability.id}`)
   }
   for (const skill of contract.expertise.skills) {
-    if (skill.required) blockers.push(`Verify required skill through an approved catalogue: ${skill.id}`)
+    if (skill.required && !contract.skill_catalogue?.some((item: any) => item.id === skill.id && item.status === 'approved')) {
+      blockers.push(`Verify required skill through an approved catalogue: ${skill.id}`)
+    }
   }
   const commands = new Map<string, any>(contract.commands.map((command: any) => [command.id, command]))
   for (const command of contract.commands) {

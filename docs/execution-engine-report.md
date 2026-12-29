@@ -1,5 +1,19 @@
 # Codex Execution Engine implementation
 
+## Milestone 4 evidence
+
+The guarded Windows baseline passed 74/74 before implementation. The final suite passed 81/81 with zero failures, skips, or cancellations. Model execution is excluded from that suite. The verified capability remains bounded to approved synthetic projects, one claim, the existing native Windows process boundary, and the fixed reviewed harness.
+
+The registered FAQ fixture used supervised Node data checks and pinned Edge 159.0.4402.78. First, a valid but incorrect JSON fixture passed data-schema validation and failed both acceptance values and browser content checks. The same SQLite verification task accepted one staged non-model correction, re-ran all gates, reached `succeeded`, and released ownership with one repair used. A separate fixture reached its one-repair limit and returned `LIMIT_EXHAUSTED` before a third launch. The passing browser run captured [desktop](../.factory-tmp/native-test-quality-b401/controller/artifacts/b511755e-c31c-4b32-a391-6dbe22440db5/35808f56-6b9c-4178-bd54-4496e3da0168/viewport-1.png) and [mobile](../.factory-tmp/native-test-quality-b401/controller/artifacts/b511755e-c31c-4b32-a391-6dbe22440db5/35808f56-6b9c-4178-bd54-4496e3da0168/viewport-2.png) PNGs. Screenshot hashes were rechecked after reopening SQLite. Both widths passed content, disclosure click, basic ARIA and overflow checks with zero console errors. All supervised gate process trees drained.
+
+The final build worker also produces independently verifiable static HTML. This was checked with a real Node subprocess in the guarded regression suite. The earlier supervised offline build gate covered schema validation. The final artifact-producing build and revised browser rendering path did not run within a completed managed workflow.
+
+The selected local skill was verified against the approved source and worktree bytes. The policy rejects candidates, revoked skills, modified instructions, irrelevant gates, additional permissions and unreviewed dependencies. The live plan suggested `disclosure-label`, and the candidate `api-pagination` was excluded. The live writer did not start, so its explicit instruction-loading step did not run.
+
+Live execution `15fb2e2a-d81a-4d31-bf35-125f681a757a` passed both MXC diagnostics. The planner ran 36,639 ms and reported 61,530 input tokens (48,050 cached) and 681 output tokens. It exited with code 0 under a supervisor that exited 0 and observed zero active processes. Its 20 valid events included a matching final structured response and one native spawn. The completion activity pair arrived before a receiverless and state-less wait. This cannot bind completion to the identified child under the existing verifier. SQLite remains `running` with ownership held, zero repairs, and no writer phase. Source, worktree, sibling and scratch manifests remained unchanged. The live plan was not replayed and historical acceptance records were not rewritten.
+
+Browser verification uses a fixed reviewed renderer, a dedicated profile and local DevTools. It does not navigate arbitrary project pages or execute model-authored scripts. MXC policy applies to sandboxed commands. The host-side verifier is constrained by its reviewed program and Job Object supervision. Neither establishes whole-process host isolation. Static artifact and DOM assertions do not replace human visual review where the contract requires it.
+
 ## Current Windows status
 
 Milestone 2 completed within the fixed disposable scope. Specimen `2a17c955`, execution `84b57e4a-f6dd-4166-8cdd-25e057246ef5`, persisted `succeeded` after 9,814 ms, nine validated JSONL events, zero unauthorized edits and a passing deterministic gate. Its claim was released. Specimen `2a17c954` remains an unresolved historical run.

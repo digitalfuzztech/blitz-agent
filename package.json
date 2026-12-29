@@ -7,7 +7,7 @@
   },
   "scripts": {
     "factory": "node src/cli.ts",
-    "test": "node --import ./tests/support/no-codex.mjs --test tests/unit.test.ts tests/event-protocol.test.ts tests/orchestration.test.ts tests/core.test.ts tests/execution.test.ts tests/windows-supervisor.test.ts",
+    "test": "node --import ./tests/support/no-codex.mjs --test tests/unit.test.ts tests/event-protocol.test.ts tests/orchestration.test.ts tests/quality.test.ts tests/core.test.ts tests/execution.test.ts tests/windows-supervisor.test.ts",
     "test:unit": "node --import ./tests/support/no-codex.mjs --test tests/unit.test.ts tests/event-protocol.test.ts",
     "test:mock": "node --import ./tests/support/no-codex.mjs --test tests/core.test.ts tests/execution.test.ts",
     "test:supervisor": "node --import ./tests/support/no-codex.mjs --test tests/windows-supervisor.test.ts",

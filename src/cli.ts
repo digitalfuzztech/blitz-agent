@@ -22,7 +22,7 @@ try {
     schema: [0], 'project add': [1, 2], 'project list': [0], 'project get': [1],
     'project remove': [1], 'task add': [1], 'task list': [0, 1], 'task get': [1],
     'task claim': [2], 'task transition': [2], 'task heartbeat': [2], 'task stale': [0], 'task recover': [2],
-    'task execute': [2], 'task reconcile': [2], 'workflow run': [2]
+    'task execute': [2], 'task reconcile': [2], 'workflow run': [2], 'workflow verify': [2]
   }
   assert(rest.length === 0 && Object.hasOwn(arities, key) &&
     arities[key].includes([arg, extra].filter(value => value !== undefined).length),
@@ -50,17 +50,20 @@ try {
       case 'task heartbeat': result = store.heartbeat(arg, payload(extra)); break
       case 'task stale': result = store.stale(); break
       case 'task recover': result = store.recover(arg, payload(extra)); break
+      case 'workflow verify':
       case 'workflow run':
       case 'task execute': {
         const input = payload(extra)
         let taskId = arg
-        if (key === 'workflow run') {
+        if (key === 'workflow run' || key === 'workflow verify') {
           const project = store.lookup(arg)
           assert(input.mode === 'controlled-native' && project.validation.status === 'valid' &&
             project.validation.hash === input.approvedContractHash && project.validation.contract.controlled_native &&
             typeof input.id === 'string', 'NATIVE_APPROVAL', 'Use a stable task ID and approve the exact registered native contract.')
-          const task = store.createTask({ id: input.id, projectId: arg, request: input.request, dependencies: input.dependencies,
-            acceptance: [`structured-output:${project.validation.contract.execution.result_gate}`] })
+          const existing = key === 'workflow verify' ? store.listTasks(arg).find(task => task.id === input.id) : undefined
+          const task = existing ?? store.createTask({ id: input.id, projectId: arg,
+            request: key === 'workflow verify' ? 'Run approved non-model verification only.' : input.request,
+            dependencies: input.dependencies, acceptance: [`structured-output:${project.validation.contract.execution.result_gate}`] })
           input.revision = task.revision
           taskId = task.id
         }
@@ -69,7 +72,7 @@ try {
         process.on('SIGINT', cancel)
         process.on('SIGTERM', cancel)
         try {
-          result = await executeTask(store, taskId, input, controller.signal)
+          result = await executeTask(store, taskId, input, controller.signal, key === 'workflow verify')
           if (result.state !== 'succeeded') process.exitCode = 1
         } finally {
           process.off('SIGINT', cancel)

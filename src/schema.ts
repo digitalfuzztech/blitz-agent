@@ -90,7 +90,20 @@ export const contractSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'Factory project contract v1',
   ...baseSchema,
-  properties: { ...baseSchema.properties, execution, controlled_native: controlledNative }
+  properties: { ...baseSchema.properties, execution, controlled_native: controlledNative,
+    verification: object({
+      version: { const: 1 },
+      input: string,
+      expected: object({ heading: string, action: string, details: string }),
+      review: bool
+    }),
+    skill_catalogue: array(object({
+      id: string, scope: choice('project', 'shared'), revision: string, file: string,
+      status: choice('candidate', 'reviewed', 'approved', 'revoked', 'deprecated'),
+      provenance: string, sha256: string, gate: string, compatibility: choice('codex-0.180.0'),
+      dependencies: strings, permissions: strings
+    }))
+  }
 }
 
 // Evaluates the JSON Schema keywords used by contractSchema.

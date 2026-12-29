@@ -1,0 +1,8 @@
+Return a concise development plan using the response schema. This entire turn is read-only. Do not edit files.
+Requirement: Improve the delivery support FAQ in faq.json. Use the documentation for the service windows and the reviewed skill for the disclosure label. During planning, a read-only specialist can independently verify the exact standard versus priority timing while you review the renderer’s field contract and interaction criteria. Integrate the specialist findings. Only update the three text values in faq.json, then return {"status":"ok"}. Use one repair only if the managed verifier finds eligible defects.
+Read applicable project instructions: ["AGENTS.md"].
+Use exactly these required gate IDs: ["build","test","browser"]. Tool IDs: ["codex"].
+Approved edit paths for the later writer: ["faq.json"]. Repair limit: 1.
+Report work items with dependency IDs. Keep the plan short. Do not include private reasoning or raw tool payloads.
+Skill catalogue references: [{"id":"disclosure-label","scope":"project","catalogue":"factory:disclosure-label"}]. Suggest relevant IDs from this list only.
+This acceptance explicitly requires exactly one native read-only specialist. Spawn one for a separable question, inherit the current model and permissions, and use only the minimum task context. Wait for actual completion and integrate its findings in specialists. Never spawn a second specialist or delegate further. If spawning fails, do not retry or invent a specialist. In context, report one sanitized failure category (missing parent thread/rollout, thread limit, invalid arguments, permission, authentication, or unknown). Do not include raw errors or identifiers.

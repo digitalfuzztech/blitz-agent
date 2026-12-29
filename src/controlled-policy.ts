@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, canonical } from './contract.ts'
+import { qualityPolicy } from './quality-policy.ts'
+import { loadReviewedSkills } from './skill-catalogue.ts'
 
 export const operation = 'controlled-native-write'
 export const disposableRoot = fileURLToPath(new URL('../.factory-tmp/', import.meta.url))
@@ -26,10 +28,11 @@ export function controlledLayout(source: string, contract: any) {
     contract.security.data_classification === 'synthetic' && contract.security.network_policy.loopback.ports.length === 0 &&
     JSON.stringify([...contract.security.write_roots].sort()) ===
       JSON.stringify([parent, contract.reporting.state_root, contract.reporting.artifact_root].sort()) &&
-    contract.commands.length === 0 && contract.tools.length === 1 && contract.limits.max_repair_cycles <= 1 &&
+    (contract.verification || contract.commands.length === 0) && contract.tools.length === 1 && contract.limits.max_repair_cycles <= 1 &&
     contract.limits.max_run_seconds <= 300 && !contract.reporting.external_notifications_authorized &&
     ['disabled', 'conditional'].includes(contract.expertise.delegation.mode) &&
-    contract.expertise.delegation.max_concurrent_agents <= 2 && !contract.expertise.skills.some((skill: any) => skill.required),
+    contract.expertise.delegation.max_concurrent_agents <= 2 &&
+    (contract.skill_catalogue || !contract.expertise.skills.some((skill: any) => skill.required)),
     'ISOLATED_EXECUTION_UNSUPPORTED', 'Controlled native writes require an approved synthetic local worktree and bounded contract.')
   const targetPaths = policy.writes.map((entry: any) => entry.path as string)
   assert(targetPaths.length > 0 && targetPaths.length <= 8 && new Set(targetPaths.map(file => file.toLowerCase())).size === targetPaths.length &&
@@ -40,10 +43,15 @@ export function controlledLayout(source: string, contract: any) {
       canonical(path.join(work, file)) === path.join(work, file)),
     'WRITE_SCOPE', 'Approve existing ordinary worktree files, excluding instructions, metadata and protected files.')
   const gates = contract.quality.gates.filter((gate: any) => gate.required)
-  assert(policy.checks.length === gates.length && new Set(policy.checks.map((item: any) => item.gate)).size === gates.length &&
+  const commandGates = qualityPolicy(contract)
+  const hashGates = gates.filter((gate: any) => gate.command_ref === null)
+  assert(policy.checks.length === hashGates.length && new Set(policy.checks.map((item: any) => item.gate)).size === hashGates.length &&
     policy.checks.every((item: any) => targetPaths.includes(item.path) && /^[0-9a-f]{64}$/.test(item.sha256) &&
-      gates.some((gate: any) => gate.id === item.gate)) &&
-    targetPaths.every(file => policy.checks.some((item: any) => item.path === file)) &&
+      hashGates.some((gate: any) => gate.id === item.gate)) &&
+    targetPaths.every(file => policy.checks.some((item: any) => item.path === file) ||
+      (file === contract.verification?.input && commandGates.some(gate => gate.required))) &&
     contract.execution.result_gate !== null, 'EXECUTION_GATES', 'Every approved edit needs a deterministic SHA-256 gate.')
+  if (contract.skill_catalogue) loadReviewedSkills(contract, source, work,
+    contract.expertise.skills.filter((skill: any) => skill.required).map((skill: any) => skill.id))
   return { base, source, work, control, scratch, sibling, targetPaths }
 }

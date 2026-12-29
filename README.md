@@ -13,6 +13,12 @@ The `schema` command emits the full JSON Schema for `factory.project.json`. Two 
 
 ## Controlled workflow
 
+Milestone 4 adds approved synthetic quality gates to the same workflow. A contract's `verification` section binds JSON fixture data and expected values to the fixed `factory-node-verifier` executable binding. Commands take exactly one reviewed argument: `build` (validate data and render static HTML), `test` (expected values), or `browser` (fixed disclosure renderer, interaction and layout). The verifier parses the project input as data. Browser checks use pinned Edge in a temporary profile with objective assertions and PNG evidence. The live b401 workflow stopped at the native specialist handoff. See the [execution report](docs/execution-engine-report.md).
+
+Optional `skill_catalogue` entries index provenance, approval status, revision, integrity, scope, compatibility, and permissions. The controller explicitly copies selected approved instructions into the writer input. It does not attest that the native skill picker was used.
+
+Use `node src/cli.ts workflow verify <project-id> <approved-input.json>` for an explicitly approved non-model verification task. It uses the same native diagnostics, gate supervisor, durable evidence and ownership rules. Retrying a safely failed verification requires the same task ID and consumes the task's repair budget.
+
 For an explicitly approved synthetic project, register its Git source and worktree with a `controlled_native` v1 contract. The current supported layout is `.factory-tmp/native-test-*/`, with separate `source`, `worktrees`, `controller`, `sibling` and `scratch` directories. The contract lists existing files approved for edits and required SHA-256 gates. Keep the dedicated temporary Codex home outside the project.
 
 ```powershell
