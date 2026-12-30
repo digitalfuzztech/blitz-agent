@@ -16,6 +16,7 @@ import { executionConfiguration } from '../../src/execution-readiness.ts'
 import { compileQualityPage } from '../../src/quality-page.ts'
 import { superviseQuality } from '../../src/native-supervisor.ts'
 import { runScheduler } from '../../src/scheduler.ts'
+import { normalizeDevelopmentPlan } from '../../src/development-plan.ts'
 import { canonical } from '../../src/contract.ts'
 
 assert.match(path.basename(path.dirname(path.resolve(controllerDb))), /^fc-[a-z0-9]{6}$/i)
@@ -46,6 +47,13 @@ function clock() {
   return Date.now()
 }
 
+const staticFiles = { page:'index.html', fragment:'catalogue.html', stylesheet:'styles.css' }
+const staticSource = {
+  'index.html':'<main><h1>Quality fixture</h1><form><label for="only">Hide example</label><input id="only" type="checkbox"><button id="reset" type="reset">Reset</button><!-- content --></form></main>',
+  'catalogue.html':'<section id="item"><h2>Sample content</h2><details><summary id="detail">Details</summary><p id="info">Sample facts</p></details></section>',
+  'styles.css':'body{margin:0;padding:24px} #only:checked ~ #item{display:none} :focus-visible{outline:3px solid blue}'
+}
+
 function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpoint', failing = false) {
   const projectId = 'native-test-' + name
   const base = path.join(disposableRoot, projectId)
@@ -63,6 +71,10 @@ function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpo
   writeFileSync(path.join(source, 'AGENTS.md'), 'Fixture project instructions')
   writeFileSync(path.join(source, 'faq.json'), JSON.stringify({ ...values, heading: 'before' }))
   writeFileSync(path.join(source, 'schema.json'), JSON.stringify(schema))
+  const isStatic = name === 'stat'
+  if (isStatic) {
+    for (const [file,value] of Object.entries(staticSource)) writeFileSync(path.join(source,file),value+'\n')
+  }
   const contract = structuredClone(template)
   contract.project = { id: projectId, root: source, name: name, repository: { vcs: 'git', remote_identity: null, base_ref: null } }
   contract.contract_revision = 'quality-checkpoint-test'
@@ -74,7 +86,7 @@ function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpo
   contract.capabilities = []
   contract.tools = [{ id: 'codex', kind: 'codex-cli', executable_or_integration_ref: PINNED_CLI,
     version: PINNED_VERSION, status: 'verified', permitted_operations: [operation] }]
-  const kinds = ['approve', 'stop'].includes(name) ? ['build', 'test', 'browser'] : ['build', 'test']
+  const kinds = ['approve', 'stop', 'stat'].includes(name) ? ['build', 'test', 'browser'] : ['build', 'test']
   contract.commands = kinds.map(kind => ({ id: kind, executable: 'factory-node-verifier', args: [kind], cwd: '.',
     timeout_seconds: kind === 'browser' ? 35 : 12, environment_refs: [] }))
   contract.quality.gates = kinds.map(kind => ({ id: kind, required: true, command_ref: kind,
@@ -89,6 +101,15 @@ function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpo
   contract.verification = { version: 1, input: 'faq.json',
     expected: failing ? { ...values, heading: 'Expected but missing' } : values, review }
   contract.controlled_native = { version: 1, writes: [{ path: 'faq.json', operation: 'modify' }], checks: [] }
+  if (isStatic) {
+    contract.controlled_native.writes = Object.values(staticFiles).map(file=>({path:file,operation:'modify'}))
+    contract.quality.browser_matrix[0].viewport = {width:1440,height:900}
+    contract.verification = { version:2, files:staticFiles, title:'Static quality fixture', review,
+      checks: [
+        ['tab','#only',null],['focus','#only',null],['space','#only',null],['visible','#item',false],
+        ['click','#reset',null],['visible','#item',true],['click','#detail',null],['text','#info','Sample facts']
+      ].map(([op,target,expected])=>({op,target,expected})) }
+  }
   const contractFile = path.join(source, 'factory.project.json')
   writeFileSync(contractFile, JSON.stringify(contract))
   git(source, 'init')
@@ -100,7 +121,9 @@ function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpo
   assert.equal(registered.validation.status, 'valid')
   const config = executionConfiguration(source, contract)
   const initial = snapshot(config.layout!)
-  writeFileSync(path.join(work, 'faq.json'), JSON.stringify(values))
+  if (isStatic) {
+    for (const [file,value] of Object.entries(staticSource)) writeFileSync(path.join(work,file),value)
+  } else writeFileSync(path.join(work, 'faq.json'), JSON.stringify(values))
   const current = snapshot(config.layout!)
   const authHome = scheduled ? path.join(windowsTemp, 'codex-factory-auth-' + randomUUID().replaceAll('-', '')) :
     path.join(base, 'synthetic-reservation')
@@ -119,10 +142,12 @@ function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpo
   const executionId = randomUUID()
   const directory = path.join(artifacts, executionId)
   mkdirSync(directory)
-  const effects = { changes: [{ path: 'faq.json', operation: 'modify' }], violations: [] }
+  const effects = { changes: (isStatic ? Object.values(staticFiles).sort() : ['faq.json']).map(file=>({path:file,operation:'modify'})), violations: [] }
   const verification = { ...effects, checks: [], passed: true, contentsHash: digest(JSON.stringify(current.work)),
     executionId, revision: config.revision, contractHash: registered.validation.hash }
-  const plan = { specialists: [{ permissions: 'read-only' }] }
+  const plan = { specialists: [{ permissions: 'read-only' }],
+    ...(isStatic ? {items:[{id:'WEB-1',objective:'Build',dependencies:[],evidence:'browser'}]} : {}) }
+  const development = isStatic ? normalizeDevelopmentPlan(plan as any) : {plan}
   function mockPhase(phase: string, root = directory) {
     const id = randomUUID()
     const dir = path.join(root, id)
@@ -164,7 +189,7 @@ function fixture(name: string, review: boolean, scheduled?: 'pending' | 'checkpo
       delegation: { spawned: 0, completed: 0, pending: 0 } },
     controlled: { authHome, specialists: 1, requireSpecialist: true, phase: 'write', phaseId: writer.id,
       phaseIdentity: directoryIdentity(writer.dir), phases: planningDirectory === directory ? phases : diagnostics(directory),
-      development: { plan },
+      development,
       writerCheckpoint: { receipt: writer.receipt, verificationHash: digest(JSON.stringify(verification)),
         plannerHash: digest(plannerBytes), planningExecutionId, writerDirectory: directoryIdentity(writer.dir),
         budgetMs: 60_000, chargedMs: 0, repairs: 1 } } }
@@ -235,7 +260,21 @@ function reviewInput(key: Key, revision: number, decision: 'approve' | 'reject' 
 }
 
 const scenario = process.argv[2]
-if (scenario === 'scheduler-queue') {
+if (scenario === 'static-quality') {
+  const f = fixture('stat',true,'checkpoint')
+  f.store.close()
+  const result = await commandLine(['scheduler','run','1']).result
+  assert.equal(result.code,0,JSON.stringify(result.data))
+  const checked = reopen(f.task.id)
+  assert.equal(checked.state,'awaiting_review')
+  assert.deepEqual(checked.runs[0].execution!.controlled!.development!.order,['web-1'])
+  const gates = checked.runs[0].execution!.result!.gates as any[]
+  assert.deepEqual(gates.map(({status})=>status),['PASS','PASS','PASS'])
+  assert.equal(gates[0].build.file,'index.html')
+  assert.deepEqual(gates[2].browser.screenshots.map(({width,height,interaction})=>({width,height,interaction})),
+    [{width:1440,height:900,interaction:true},{width:390,height:844,interaction:true}])
+  assert.equal((await cli('review',f.task.id,reviewInput(f.key,checked.revision))).data.state,'succeeded')
+} else if (scenario === 'scheduler-queue') {
   const first = fixture('first', false, 'pending')
   const second = fixture('second', false, 'pending')
   const add = (input: object) => commandLine(['queue', 'add', first.task.projectId, '-'], input).result

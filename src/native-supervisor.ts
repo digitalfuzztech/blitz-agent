@@ -10,10 +10,11 @@ import type { Capture, ProcessIdentity } from './execution-adapter.ts'
 import * as native from './native-acceptance-policy.ts'
 import pathWin from 'node:path/win32'
 import { canonical } from './contract.ts'
-import { artifactBytes, isolatedHome } from './execution-adapter.ts'
+import { isolatedHome } from './execution-adapter.ts'
 import { controllerDb, controlledLayout } from './controlled-policy.ts'
 import { loadContract } from './contract.ts'
 import { qualityPolicy } from './quality-policy.ts'
+import { qualityInput } from './static-application.ts'
 
 const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
 const max = 1024 * 1024
@@ -92,7 +93,7 @@ export async function superviseControlled(taskId: string, directory: string, pha
     spec, deadlineMs, proof, progress, signal)
 }
 
-export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number, expectedInputHash: string,
+export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number, expectedWork: Record<string,string> | string,
   progress: () => void, signal?: AbortSignal, token?: string) {
   assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
     deadlineMs <= 35_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
@@ -112,11 +113,11 @@ export async function superviseQuality(taskId: string, directory: string, gateId
     const gate = qualityPolicy(loaded.contract).find(entry => entry.gate === gateId)
     assert(gate && deadlineMs <= gate.timeoutMs && path.dirname(run.directory) === loaded.contract.reporting.artifact_root,
       'QUALITY_BINDING', 'Quality gate is not covered by the registered binding.')
-    const input = artifactBytes(layout.work, loaded.contract.verification.input)
-    assert(/^[0-9a-f]{64}$/.test(expectedInputHash) && digest(input) === expectedInputHash,
-      'WORKSPACE_EFFECTS', 'Quality input differs from the verified workspace snapshot.')
+    const config = loaded.contract.verification
+    const work = typeof expectedWork === 'string' ? { [config.input]: expectedWork } : expectedWork
+    const input = qualityInput(config,layout.work,work)
     writeFileSync(path.join(directory, 'gate-input.json'), input, { flag: 'wx' })
-    spec = { kind: gate.kind, expected: loaded.contract.verification.expected,
+    spec = { kind: gate.kind, expected: config.version === 2 ? config : config.expected,
       viewports: loaded.contract.quality.browser_matrix.map((entry: any) => entry.viewport),
       workerHash: digest(readFileSync(new URL('./quality-worker.ts', import.meta.url))) }
   } finally { database.close() }

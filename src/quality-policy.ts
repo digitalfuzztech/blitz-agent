@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { assert } from './contract.ts'
 import { checkSchema } from './schema.ts'
+import { validateStaticPolicy } from './static-application.ts'
 
 export const qualityBinding = 'factory-node-verifier'
 export const qualityKinds = ['build', 'test', 'browser'] as const
@@ -14,7 +15,9 @@ export function qualityPolicy(contract: any) {
   const config = contract.verification
   if (!config) return []
   const work = contract.execution?.cwd
-  assert(contract.controlled_native && typeof work === 'string' && /^[a-z0-9_-]+\.json$/i.test(config.input) &&
+  assert(contract.controlled_native && typeof work === 'string','QUALITY_POLICY','Verification requires a scoped worktree.')
+  if (config.version === 2) validateStaticPolicy(config,contract.controlled_native.writes)
+  else assert(/^[a-z0-9_-]+\.json$/i.test(config.input) &&
     config.input.toLowerCase() !== 'factory.project.json' &&
     contract.controlled_native.writes.some((entry: any) => entry.path === config.input) &&
     !checkSchema(config.expected, expectedSchema).length &&
@@ -31,6 +34,8 @@ export function qualityPolicy(contract: any) {
   }) as { gate: string; required: boolean; kind: QualityKind; timeoutMs: number }[]
   assert(gates.length > 0 && gates.length === contract.commands.length && new Set(gates.map(gate => gate.kind)).size === gates.length,
     'QUALITY_BINDING', 'Each approved command must serve a unique quality check.')
+  if (config.version === 2) assert(qualityKinds.every(kind=>gates.some(gate=>gate.kind === kind && gate.required)),
+    'QUALITY_BINDING','Static application acceptance requires build, structural test and browser gates.')
   const viewports = contract.quality.browser_matrix
   assert(!gates.some(gate => gate.kind === 'browser') || (viewports.length >= 2 && viewports.length <= 3 &&
     viewports.every((entry: any) => entry.engine === 'chromium' && entry.channel_policy === 'pinned-edge' &&

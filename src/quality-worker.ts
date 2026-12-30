@@ -6,13 +6,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { checkSchema } from './schema.ts'
 import { expectedSchema } from './quality-policy.ts'
 import { compileQualityPage } from './quality-page.ts'
+import { isStaticSourceError, qualityBuild } from './static-application.ts'
 
 const [kind, encoded] = process.argv.slice(2)
 const spec = JSON.parse(encoded)
 const input = () => readFileSync(spec.input, 'utf8')
 const viewportList: { width: number; height: number }[] = spec.viewports
 
-async function browser(data: typeof spec.expected) {
+async function browser(data: typeof spec.expected, staticHtml?: string) {
   const profile = path.resolve('browser-profile')
   mkdirSync(profile)
   const child = spawn(spec.edge, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
@@ -45,11 +46,13 @@ async function browser(data: typeof spec.expected) {
     let serial = 0
     const pending = new Map<number, (message: any) => void>()
     let consoleErrors = 0
+    let blockedRequests = 0
     ws.addEventListener('message', ({ data }) => {
       const message = JSON.parse(String(data))
       if (message.method === 'Runtime.exceptionThrown' ||
           message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') consoleErrors++
       if (message.method === 'Fetch.requestPaused') {
+        blockedRequests++
         ws.send(JSON.stringify({ id: ++serial, method: 'Fetch.failRequest',
           params: { requestId: message.params.requestId, errorReason: 'BlockedByClient' } }))
       }
@@ -75,8 +78,71 @@ async function browser(data: typeof spec.expected) {
     const frame = (await call('Page.getFrameTree')).frameTree.frame.id
     const identity = await call('Browser.getVersion')
     const checks = []
+    async function keyboard(key: 'Tab' | ' ') {
+      const params = { key, code:key === 'Tab' ? 'Tab' : 'Space', windowsVirtualKeyCode:key === 'Tab' ? 9 : 32 }
+      await call('Input.dispatchKeyEvent',{...params,type:'keyDown'})
+      await call('Input.dispatchKeyEvent',{...params,type:'keyUp'})
+    }
+    async function click(x: number, y: number) {
+      for (const type of ['mousePressed','mouseReleased']) {
+        await call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1})
+      }
+    }
+    async function runStaticChecks() {
+      const results: {op:string;target:string;passed:boolean}[] = []
+      for (const step of spec.expected.checks) {
+        if (step.op === 'tab' || step.op === 'space') {
+          await keyboard(step.op === 'tab' ? 'Tab' : ' ')
+          continue
+        }
+        const target = JSON.stringify(step.target)
+        const inspect = await evaluate(`(() => {
+          const nodes = Array.from(document.querySelectorAll(${target}));
+          const shown = x => x.checkVisibility({opacityProperty:true,visibilityProperty:true}) && x.getBoundingClientRect().height > 0
+            && !x.closest('details:not([open]) :not(summary)');
+          const primary = nodes[0];
+          if (!primary) return {count:0,visible:false};
+          if (${step.op === 'click'}) primary.scrollIntoView({block:'center',inline:'nearest'});
+          const r = primary.getBoundingClientRect();
+          const style = getComputedStyle(primary);
+          return {count:nodes.filter(shown).length,visible:shown(primary),text:primary.innerText,
+            focus:document.activeElement===primary && (style.outlineStyle !== 'none' || style.boxShadow !== 'none'),
+            point:{x:r.left+r.width/2,y:r.top+r.height/2},w:innerWidth,h:innerHeight};
+        })()`)
+        if (step.op === 'click') {
+          const p = inspect.point
+          const usable = inspect.visible && p && p.x >= 0 && p.x < inspect.w && p.y >= 0 && p.y < inspect.h
+          results.push({op:step.op,target:step.target,passed:!!usable})
+          if (usable) await click(p.x,p.y)
+        } else {
+          const passed = step.op === 'focus' ? inspect.focus === true : step.op === 'text' ?
+            inspect.visible && String(inspect.text).includes(step.expected) : inspect[step.op] === step.expected
+          results.push({op:step.op,target:step.target,passed})
+        }
+      }
+      return results
+    }
     for (const [index, viewport] of viewportList.entries()) {
       await call('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
+      if (staticHtml !== undefined) {
+        await call('Page.navigate',{url:'about:blank'})
+        const staticFrame = (await call('Page.getFrameTree')).frameTree.frame.id
+        await call('Page.setDocumentContent',{frameId:staticFrame,html:staticHtml})
+        const assertions = await runStaticChecks()
+        const interaction = assertions.every(check=>check.passed)
+        const noOverflow = `innerWidth === ${viewport.width} && document.documentElement.scrollWidth <= innerWidth`
+        const interactionLayout = await evaluate(noOverflow)
+        await call('Page.setDocumentContent',{frameId:staticFrame,html:staticHtml})
+        await evaluate('window.scrollTo(0, 0)')
+        const layout = interactionLayout && await evaluate(noOverflow)
+        const accessible = await evaluate(`document.documentElement.lang === 'en' && !!document.querySelector('h1')?.textContent.trim() &&
+          Array.from(document.querySelectorAll('input')).every(x => x.labels.length || x.getAttribute('aria-label'))`)
+        const image = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})
+        const screenshot = `viewport-${index+1}.png`
+        writeFileSync(screenshot,Buffer.from(image.data,'base64'),{flag:'wx'})
+        checks.push({...viewport,screenshot,content:interaction,interaction,accessible,layout,assertions})
+        continue
+      }
       await call('Page.setDocumentContent', { frameId: frame, html: compileQualityPage(data) })
       const initial = await evaluate(`(() => {
         const h = document.querySelector('h1'), b = document.querySelector('button'), d = document.querySelector('#details');
@@ -103,7 +169,7 @@ async function browser(data: typeof spec.expected) {
       accessible: initial.controls === 'details' && initial.expanded === 'false' && !!initial.action.trim(),
       layout: initial.width === viewport.width && !initial.overflow && !after.overflow })
     }
-    return { browser: identity.product, checks, consoleErrors }
+    return { browser: identity.product, checks, consoleErrors: consoleErrors + (staticHtml === undefined ? 0 : blockedRequests) }
   } finally {
     socket?.close()
     child.kill()
@@ -113,21 +179,36 @@ async function browser(data: typeof spec.expected) {
 try {
   let data
   try { data = JSON.parse(input()) } catch { data = null }
-  const valid = !checkSchema(data, expectedSchema).length && Object.values(data).every(value =>
-    typeof value === 'string' && value.length <= 140)
-  const values = valid && Object.entries(spec.expected).every(([key, value]) => data[key] === value)
-  if (!valid || (kind === 'test' && !values)) {
-    console.log(JSON.stringify({ status: 'FAIL', reason: valid ? 'acceptance-values' : 'data-schema' }))
-  } else if (kind === 'browser') {
-    const evidence = await browser(data)
-    const pass = evidence.consoleErrors === 0 && evidence.checks.every(item =>
-      item.content && item.interaction && item.accessible && item.layout)
-    console.log(JSON.stringify({ status: pass ? 'PASS' : 'FAIL', reason: pass ? 'verified' : 'browser-assertion', ...evidence }))
-  } else if (kind === 'build' || kind === 'test') {
-    if (kind === 'build') writeFileSync('faq.html', compileQualityPage(data), { flag: 'wx' })
-    console.log(JSON.stringify({ status: 'PASS', reason: 'verified' }))
-  } else throw new Error('invalid-kind')
-} catch {
-  console.log(JSON.stringify({ status: 'BLOCKED', reason: 'verifier-environment' }))
-  process.exitCode = 2
+  if (spec.expected?.version === 2) {
+    const { file,html } = qualityBuild(spec.expected,data)
+    if (kind === 'browser') {
+      const evidence = await browser(data,html)
+      const pass = evidence.consoleErrors === 0 && evidence.checks.every(item=>item.content && item.interaction && item.accessible && item.layout)
+      console.log(JSON.stringify({status:pass?'PASS':'FAIL',reason:pass?'verified':'browser-assertion',...evidence}))
+    } else {
+      if (kind === 'build') writeFileSync(file,html,{flag:'wx'})
+      console.log(JSON.stringify({status:'PASS',reason:'verified'}))
+    }
+  } else {
+    const valid = !checkSchema(data, expectedSchema).length && Object.values(data).every(value =>
+      typeof value === 'string' && value.length <= 140)
+    const values = valid && Object.entries(spec.expected).every(([key, value]) => data[key] === value)
+    if (!valid || (kind === 'test' && !values)) {
+      console.log(JSON.stringify({ status: 'FAIL', reason: valid ? 'acceptance-values' : 'data-schema' }))
+    } else if (kind === 'browser') {
+      const evidence = await browser(data)
+      const pass = evidence.consoleErrors === 0 && evidence.checks.every(item =>
+        item.content && item.interaction && item.accessible && item.layout)
+      console.log(JSON.stringify({ status: pass ? 'PASS' : 'FAIL', reason: pass ? 'verified' : 'browser-assertion', ...evidence }))
+    } else if (kind === 'build' || kind === 'test') {
+      if (kind === 'build') writeFileSync('faq.html', compileQualityPage(data), { flag: 'wx' })
+      console.log(JSON.stringify({ status: 'PASS', reason: 'verified' }))
+    } else throw new Error('invalid-kind')
+  }
+} catch (error) {
+  if (isStaticSourceError(error)) console.log(JSON.stringify({status:'FAIL',reason:'static-source'}))
+  else {
+    console.log(JSON.stringify({ status: 'BLOCKED', reason: 'verifier-environment' }))
+    process.exitCode = 2
+  }
 }

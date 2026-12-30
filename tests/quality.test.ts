@@ -1,5 +1,6 @@
 import './support/no-codex.mjs'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +13,7 @@ import type { Capture } from '../src/execution-adapter.ts'
 import { qualityEvidence } from '../src/quality-evidence.ts'
 import { qualityBinding, qualityDecision, qualityPolicy } from '../src/quality-policy.ts'
 import { loadReviewedSkills } from '../src/skill-catalogue.ts'
+import { compileStaticApplication, verifyQualityInput } from '../src/static-application.ts'
 
 function qualityFixture() {
   return { verification: { version: 1, input: 'ui.json', expected: {heading:'Help', action:'Show details', details:'Delivery' } },
@@ -181,4 +183,21 @@ test('quality recovery charges original active runtime and cannot revive a live 
   assert.deepEqual(recoveryBudget(task,200000,{max_run_seconds:290},220),{activeMsCharged:73000,remaining:147000})
   assert.throws(()=>recoveryBudget(task,75000,{max_run_seconds:290},220),{code:'CLAIM_NOT_STALE'})
   assert.throws(()=>recoveryBudget(task,200000,{max_run_seconds:50},220),{code:'LIMIT_EXHAUSTED'})
+})
+test('script-free application build rejects active content and binds all three source bytes', () => {
+  const config = { version:2,title:'Fixture',files:{page:'index.html',fragment:'catalogue.html',stylesheet:'styles.css'} }
+  const source = { page:'<main><!-- content --></main>',fragment:'<h1>A local application</h1>',stylesheet:'h1{color:#123}' }
+  assert.match(compileStaticApplication(config,source),/default-src 'none'/)
+  for (const fragment of ['<script>alert(1)</script>','<img src="https://example.invalid">','<a href="//example.invalid">out</a>',
+    '<meta http-equiv="refresh" content="0">','<div onclick="alert(1)">out</div>','<div><p>not closed</div>']) {
+    assert.throws(()=>compileStaticApplication(config,{...source,fragment}),{code:'STATIC_SOURCE'})
+  }
+  for (const stylesheet of ['@import "https://example.invalid";','p{background:url(https://example.invalid)}',
+    'p{background:u\\72l(https://example.invalid)}','p{background:image-set("https://example.invalid" 1x)}','</style><script>x</script>']) {
+    assert.throws(()=>compileStaticApplication(config,{...source,stylesheet}),{code:'STATIC_SOURCE'})
+  }
+  const snapshot = Object.fromEntries(Object.entries(config.files).map(([key,file])=>
+    [file,createHash('sha256').update(source[key]).digest('hex')]))
+  assert(verifyQualityInput(config,Buffer.from(JSON.stringify(source)),snapshot))
+  assert(!verifyQualityInput(config,Buffer.from(JSON.stringify({...source,stylesheet:'h1{color:red}'})),snapshot))
 })

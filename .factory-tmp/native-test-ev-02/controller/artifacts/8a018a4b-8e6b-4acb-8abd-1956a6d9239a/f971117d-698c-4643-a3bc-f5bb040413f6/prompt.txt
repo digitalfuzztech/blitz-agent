@@ -1,0 +1,9 @@
+Return a concise development plan using the response schema. This entire turn is read-only. Do not edit files.
+Requirement: Build the original premium EV Discovery Studio application specified in AGENTS.md. Implement the complete responsive experience in index.html, catalogue.html and styles.css with the six fictional vehicles and all specified interactions. The immutable approved project contract verifies actual application behavior in Edge. Modify only those three existing files. Return status ok in the supplied response schema.
+Read applicable project instructions: ["AGENTS.md"].
+Use exactly these required gate IDs: ["build","test","browser"]. Tool IDs: ["codex"].
+Approved edit paths for the later writer: ["index.html","catalogue.html","styles.css"]. Repair limit: 1.
+Use 1–12 work-item IDs matching ^[a-z][a-z0-9-]{0,47}$, such as item-1. IDs must be unique regardless of case. Dependencies must identify work items and be acyclic.
+Keep the plan short. Do not include private reasoning or raw tool payloads.
+Skill catalogue references: []. Suggest relevant IDs from this list only.
+Do not delegate. Return no specialists.

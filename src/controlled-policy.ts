@@ -45,11 +45,12 @@ export function controlledLayout(source: string, contract: any) {
   const gates = contract.quality.gates.filter((gate: any) => gate.required)
   const commandGates = qualityPolicy(contract)
   const hashGates = gates.filter((gate: any) => gate.command_ref === null)
+  const qualityInputs = contract.verification?.version === 2 ? Object.values(contract.verification.files) : [contract.verification?.input]
   assert(policy.checks.length === hashGates.length && new Set(policy.checks.map((item: any) => item.gate)).size === hashGates.length &&
     policy.checks.every((item: any) => targetPaths.includes(item.path) && /^[0-9a-f]{64}$/.test(item.sha256) &&
       hashGates.some((gate: any) => gate.id === item.gate)) &&
     targetPaths.every(file => policy.checks.some((item: any) => item.path === file) ||
-      (file === contract.verification?.input && commandGates.some(gate => gate.required))) &&
+      (qualityInputs.includes(file) && commandGates.some(gate => gate.required))) &&
     contract.execution.result_gate !== null, 'EXECUTION_GATES', 'Every approved edit needs a deterministic SHA-256 gate.')
   if (contract.skill_catalogue) loadReviewedSkills(contract, source, work,
     contract.expertise.skills.filter((skill: any) => skill.required).map((skill: any) => skill.id))

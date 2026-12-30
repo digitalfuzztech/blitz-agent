@@ -22,7 +22,8 @@ for (const [scenario, name] of [
   ['scheduler-review','scheduler resumes one original writer and releases dependencies only after review'],
   ['scheduler-terminal','scheduler preserves failed and rejected outcomes and refuses dependent work'],
   ['scheduler-stop','competing scheduler processes are fenced and an operator stop drains the current task'],
-  ['scheduler-interrupt','interrupted scheduler can restart without replaying an ambiguous gate']
+  ['scheduler-interrupt','interrupted scheduler can restart without replaying an ambiguous gate'],
+  ['static-quality','managed static application builds, passes real desktop and mobile interactions, and survives reopened review']
 ]) {
   test(name, t => {
     const temp = canonical(tmpdir())

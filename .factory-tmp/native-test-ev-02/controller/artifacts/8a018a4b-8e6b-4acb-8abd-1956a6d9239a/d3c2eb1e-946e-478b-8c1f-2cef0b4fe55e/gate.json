@@ -1,0 +1,27 @@
+{
+  "durationMs": 777,
+  "receipt": {
+    "executionId": "d3c2eb1e-946e-478b-8c1f-2cef0b4fe55e",
+    "pid": 36564,
+    "created": "134430817521705269",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "FAIL",
+  "category": "deterministic",
+  "reason": "static-source",
+  "gate": "browser",
+  "kind": "browser",
+  "required": true,
+  "projectId": "native-test-ev-02",
+  "taskId": "pilot-01-ev-discovery-studio-normalized",
+  "executionId": "8a018a4b-8e6b-4acb-8abd-1956a6d9239a",
+  "contractHash": "2c51923c1819833b16240294356c90b84954a627c1af028cbb3f107c5c27317e",
+  "artifact": "8a018a4b-8e6b-4acb-8abd-1956a6d9239a/d3c2eb1e-946e-478b-8c1f-2cef0b4fe55e/gate.json",
+  "snapshotHash": "8edd4299df68010fd6f4a93ee46fc5c7cc8e2422a9a49f40905a156985d4dbc2"
+}

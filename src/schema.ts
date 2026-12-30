@@ -8,6 +8,9 @@ type Schema = {
   additionalProperties?: boolean
   items?: Schema
   minLength?: number
+  pattern?: string
+  minItems?: number
+  maxItems?: number
   minimum?: number
   maximum?: number
 }
@@ -91,12 +94,19 @@ export const contractSchema = {
   title: 'Factory project contract v1',
   ...baseSchema,
   properties: { ...baseSchema.properties, execution, controlled_native: controlledNative,
-    verification: object({
+    verification: { anyOf: [object({
       version: { const: 1 },
       input: string,
       expected: object({ heading: string, action: string, details: string }),
       review: bool
-    }),
+    }), object({
+      version: { const: 2 },
+      files: object({ page: string, fragment: string, stylesheet: string }),
+      title: string,
+      checks: array(object({ op: choice('click', 'tab', 'space', 'focus', 'visible', 'count', 'text'),
+        target: string, expected: nullable({ anyOf: [string, integer(0, 1000), bool] }) })),
+      review: bool
+    })] },
     skill_catalogue: array(object({
       id: string, scope: choice('project', 'shared'), revision: string, file: string,
       status: choice('candidate', 'reviewed', 'approved', 'revoked', 'deprecated'),
@@ -130,11 +140,15 @@ export function checkSchema(value: unknown, schema: Schema, path = '$'): string[
   }
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return [`${path}: expected array`]
+    if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) {
+      return [`${path}: invalid array length`]
+    }
     return schema.items ? value.flatMap((item, i) => checkSchema(item, schema.items!, `${path}[${i}]`)) : []
   }
   if (schema.type === 'null') return value === null ? [] : [`${path}: expected null`]
   if (schema.type === 'string') {
-    return typeof value === 'string' && [...value].length >= (schema.minLength ?? 0)
+    return typeof value === 'string' && [...value].length >= (schema.minLength ?? 0) &&
+      (schema.pattern === undefined || new RegExp(schema.pattern).test(value))
       ? [] : [`${path}: invalid string`]
   }
   if (schema.type === 'number' || schema.type === 'integer') {

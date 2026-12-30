@@ -14,7 +14,7 @@ import { trustedNativeCapture } from './native-supervisor.ts'
 import { exactBytesGate, manifest, verifyEffects, writeVerificationPassed } from './workspace-effects.ts'
 import type { Manifest } from './workspace-effects.ts'
 import * as controlled from './controlled-policy.ts'
-import { developmentPlanSchema, validateDevelopmentPlan } from './development-plan.ts'
+import { developmentPlanSchema, validateDevelopmentPlan, workItemInstruction } from './development-plan.ts'
 import { superviseControlled, superviseQuality } from './native-supervisor.ts'
 import { qualityDecision, qualityPolicy } from './quality-policy.ts'
 import { qualityEvidence } from './quality-evidence.ts'
@@ -26,6 +26,7 @@ import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { durableQuality, supportedQualityPhase, writerEvidence } from './managed-checkpoint.ts'
 import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
 import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
+import { verifyQualityInput } from './static-application.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
 const active = new Set(['running', 'verifying', 'repairing'])
@@ -680,7 +681,8 @@ export class FactoryStore {
             `Read applicable project instructions: ${JSON.stringify(contract.instructions.project_files)}.`,
             `Use exactly these required gate IDs: ${JSON.stringify(planLimits.gates)}. Tool IDs: ${JSON.stringify(planLimits.tools)}.`,
             `Approved edit paths for the later writer: ${JSON.stringify(layout.targetPaths)}. Repair limit: ${planLimits.repairs}.`,
-            'Report work items with dependency IDs. Keep the plan short. Do not include private reasoning or raw tool payloads.',
+            workItemInstruction,
+            'Keep the plan short. Do not include private reasoning or raw tool payloads.',
             `Skill catalogue references: ${JSON.stringify(skillRefs)}. Suggest relevant IDs from this list only.`,
             planLimits.specialist === 'disabled' ? 'Do not delegate. Return no specialists.' :
               (planLimits.specialist === 'required'
@@ -721,8 +723,10 @@ export class FactoryStore {
           `Verified planning handoff: ${JSON.stringify(development)}.`,
           ...skillInstructions.map(skill => `Reviewed skill ${skill.evidence.id}:\n${skill.instructions}`),
           started.task.repairs ? `Bounded repair. Fix only these observed failures: ${JSON.stringify(
-            (ready.runs.at(-1)?.execution?.result?.gates as {gate: string; status: string; reason: string}[] | undefined)
-              ?.filter(gate => gate.status === 'FAIL').map(({gate, reason}) => ({gate, reason})) ?? ['byte verification'])}` : '',
+            (ready.runs.at(-1)?.execution?.result?.gates as QualityObservation[] | undefined)
+              ?.filter(gate => gate.status === 'FAIL').map(({gate, reason, browser}) => ({gate, reason,
+                checks: browser?.screenshots.map(shot=>({width:shot.width,accessible:shot.accessible,layout:shot.layout,
+                  failed:shot.assertions?.filter(check=>!check.passed).slice(0,12)}))})) ?? ['byte verification'])}` : '',
           'Return the structured result after implementing. The controller will independently verify all gates.'
         ].join('\n')
         const write = await stage('write', started.plan.schemaBytes, prompt)
@@ -783,12 +787,12 @@ export class FactoryStore {
           record(current => Object.assign(current.controlled!, {
             phase: 'quality', phaseId, phaseIdentity: directoryIdentity(directory), qualityGate: gate.gate
           }))
-          const capture = await superviseQuality(id, directory, gate.gate, Math.min(gate.timeoutMs, deadline - this.now()), qualityStart.work[contract.verification.input],
+          const capture = await superviseQuality(id, directory, gate.gate, Math.min(gate.timeoutMs, deadline - this.now()), qualityStart.work,
             () => record(() => {}), signal, token)
-          assert(digest(artifactBytes(directory,'gate-input.json')) === qualityStart.work[contract.verification.input],
+          assert(verifyQualityInput(contract.verification,artifactBytes(directory,'gate-input.json'),qualityStart.work),
             'WORKSPACE_EFFECTS','Staged quality input changed during the gate.')
           const evidence = qualityEvidence(capture, trustedNativeCapture(capture, directory), directory,
-            gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport))
+            gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport),contract.verification)
           const observation = { ...evidence, gate: gate.gate, kind: gate.kind, required: gate.required, projectId: task.projectId,
             taskId: id, executionId: execution.id, contractHash: execution.contractHash,
             artifact: `${execution.id}/${phaseId}/gate.json`, snapshotHash: qualityHash }

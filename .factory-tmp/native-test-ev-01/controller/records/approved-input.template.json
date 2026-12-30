@@ -1,0 +1,10 @@
+{
+  "id": "pilot-01-ev-discovery-studio",
+  "request": "Build the original premium EV Discovery Studio application specified in AGENTS.md. Implement the complete responsive experience in index.html, catalogue.html and styles.css with the six fictional vehicles and all specified interactions. The immutable approved project contract verifies actual application behavior in Edge. Modify only those three existing files. Return status ok in the supplied response schema.",
+  "owner": "operator",
+  "mode": "controlled-native",
+  "approvedContractHash": "ec8494b748c28e0a894ce39bdd0638c7a85c2936ab4ccdcf4eaf7c592570f177",
+  "authHome": "<dedicated temporary home>",
+  "costReviewed": true,
+  "requireSpecialist": false
+}

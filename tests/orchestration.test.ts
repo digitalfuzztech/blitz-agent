@@ -1,7 +1,10 @@
 import './support/no-codex.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { validateDevelopmentPlan } from '../src/development-plan.ts'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { developmentPlanSchema, validateDevelopmentPlan, workItemInstruction } from '../src/development-plan.ts'
+import { checkSchema } from '../src/schema.ts'
 import { delegationEvidence, stoppedReadOnlyPlan } from '../src/delegation-evidence.ts'
 
 const limits = { skills: [], tools: ['codex'], gates: ['result'], repairs: 1, specialist: 'disabled' } as const
@@ -13,6 +16,53 @@ function plan() {
 }
 test('simple work receives a bounded plan with no specialist', () => {
   assert.deepEqual(validateDevelopmentPlan(plan(), limits, 0).order, ['write'])
+})
+test('planner normalizes ASCII work-item IDs and dependencies while preserving the raw plan', () => {
+  assert(workItemInstruction.includes('^[a-z][a-z0-9-]{0,47}$'))
+  const value = plan()
+  value.items[0].id = 'EV-1'
+  value.items.push({ id:'EV-2',objective:'Verify',evidence:'result',dependencies:['eV-1'] })
+  const copy = structuredClone(value)
+  const result = validateDevelopmentPlan(value,limits,0)
+  assert.deepEqual(result.order,['ev-1','ev-2'])
+  assert.deepEqual(result.plan.items[1].dependencies,['ev-1'])
+  assert.deepEqual(value,copy)
+  assert.deepEqual(validateDevelopmentPlan(result.plan,limits,0),result)
+})
+test('planner rejects canonical collisions, duplicate references, self dependencies and cycles', () => {
+  for (const [id, dependencies, firstDependencies] of [
+    ['WRITE',[],[]], ['EV-2',['WRITE','write'],[]], ['EV-2',['eV-2'],[]],
+    ['EV-2',['WRITE'],['ev-2']], ['EV-2',['missing'],[]]
+  ] as const) {
+    const value = plan()
+    value.items[0].dependencies = [...firstDependencies]
+    value.items.push({id,objective:'Verify',evidence:'result',dependencies:[...dependencies]})
+    assert.throws(()=>validateDevelopmentPlan(value,limits,0),{code:'PLAN_DEPENDENCIES'})
+  }
+})
+test('wire schema and runtime share identifier syntax and item bounds', () => {
+  for (const id of ['2-start','../x','with_space','é','a'.repeat(49),'']) {
+    const value = plan()
+    value.items[0].id = id
+    assert(checkSchema(value,developmentPlanSchema).length)
+    assert.throws(()=>validateDevelopmentPlan(value,limits,0),{code:'DEVELOPMENT_PLAN'})
+  }
+  for (const count of [0,13]) {
+    const value=plan()
+    value.items=Array.from({length:count},(_,i)=>({...value.items[0],id:'item-'+i}))
+    assert(checkSchema(value,developmentPlanSchema).length)
+  }
+})
+test('retained EV planner artifact replays with its exact original hash and a normalized dependency order', () => {
+  const file = new URL('../.factory-tmp/native-test-ev-01/controller/artifacts/aadd4d57-de28-4375-8593-b61061e82c22/90db9471-2ebb-4dd6-8299-6622837f73d8/final.json',import.meta.url)
+  const bytes = readFileSync(file)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),'da24442011bf95721fc0b3caaca13d0e1efccc17642d7c4edc5de9fd11c46b8f')
+  const raw = JSON.parse(bytes.toString('utf8'))
+  const replay = validateDevelopmentPlan(raw,{...limits,gates:['build','test','browser']},0)
+  assert.deepEqual(replay.order,['ev-1','ev-2','ev-3','ev-4'])
+  assert.deepEqual(replay.plan.items.map(item=>item.dependencies),[[],['ev-1'],['ev-2'],['ev-3']])
+  assert.deepEqual(raw.items.map(item=>item.id),['EV-1','EV-2','EV-3','EV-4'])
+  assert.deepEqual(readFileSync(file),bytes)
 })
 test('plans reject extra fields, authority expansion and dropped gates', () => {
   assert.throws(() => validateDevelopmentPlan({ ...plan(), shell: 'run everything' }, limits, 0), { code: 'DEVELOPMENT_PLAN' })

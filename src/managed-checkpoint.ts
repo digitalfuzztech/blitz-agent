@@ -4,12 +4,13 @@ import { assert } from './contract.ts'
 import { artifactBytes, digest, directoryIdentity, readTermination } from './execution-adapter.ts'
 import type { Capture } from './execution-adapter.ts'
 import { stoppedReadOnlyPlan } from './delegation-evidence.ts'
-import { compileQualityPage } from './quality-page.ts'
+import { qualityBuild, verifyQualityInput } from './static-application.ts'
 import { qualityPolicy } from './quality-policy.ts'
 import { equivalentSource } from './git-index-evidence.ts'
 import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { checkSchema } from './schema.ts'
 import { verifyEffects } from './workspace-effects.ts'
+import { normalizeDevelopmentPlan } from './development-plan.ts'
 
 export type ManagedIdentity = { projectId: string; runId: string; executionId: string; revision: number }
 export type WriterCheckpoint = {
@@ -67,8 +68,12 @@ export function writerEvidence(execution: any, runs: readonly { execution?: any 
     'RECOVERY_EVIDENCE', 'The repaired writer lacks its own verified diagnostics.')
   }
   const planBytes = artifactBytes(phaseDirectory(planning.directory, planner.id), 'final.json')
-  assert(digest(planBytes) === checkpoint.plannerHash &&
-    same(JSON.parse(planBytes.toString('utf8')), c.development.plan),
+  assert(digest(planBytes) === checkpoint.plannerHash,
+    'RECOVERY_EVIDENCE', 'Original structured plan changed.')
+  const rawPlan = JSON.parse(planBytes.toString('utf8'))
+  assert(c.development.normalization === 'ascii-lowercase-v1'
+    ? same(normalizeDevelopmentPlan(rawPlan), c.development)
+    : c.development.normalization === undefined && same(rawPlan, c.development.plan),
   'RECOVERY_EVIDENCE', 'Original structured plan changed.')
   const writer = phaseDirectory(execution.directory, result.identity?.executionId)
   const termination = readTermination(writer)
@@ -121,12 +126,12 @@ export function durableQuality(task: { id: string; projectId: string }, executio
       same(JSON.parse(artifactBytes(directory, 'gate.json').toString('utf8')), result),
     'QUALITY_CHECKPOINT', 'A prior gate lacks durable passing evidence for this snapshot and contract.')
     const input = artifactBytes(directory, 'gate-input.json')
-    assert(digest(input) === snapshot.work[contract.verification.input],
+    assert(verifyQualityInput(contract.verification,input,snapshot.work),
       'QUALITY_CHECKPOINT', 'The prior gate ran against a different input.')
     if (gate.kind === 'build' && result.status === 'PASS') {
-      const bytes = artifactBytes(directory, 'faq.html')
-      assert(result.build?.file === 'faq.html' && result.build.sha256 === digest(bytes) &&
-        bytes.equals(Buffer.from(compileQualityPage(JSON.parse(input.toString('utf8'))))),
+      const {file,html} = qualityBuild(contract.verification,JSON.parse(input.toString('utf8')))
+      const bytes = artifactBytes(directory, file)
+      assert(result.build?.file === file && result.build.sha256 === digest(bytes) && bytes.equals(Buffer.from(html)),
       'QUALITY_CHECKPOINT', 'The retained build artifact changed.')
     }
     if (gate.kind === 'browser' && result.status === 'PASS') {
@@ -143,6 +148,11 @@ export function durableQuality(task: { id: string; projectId: string }, executio
           png.length >= 24 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
           png.readUInt32BE(16) === view.width && png.readUInt32BE(20) === view.height,
         'QUALITY_CHECKPOINT', 'The retained browser evidence changed.')
+        if (contract.verification.version === 2) {
+          const expected = contract.verification.checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
+            .map(({op,target}: any)=>({op,target,passed:true}))
+          assert(same(shot.assertions,expected),'QUALITY_CHECKPOINT','The retained interaction checks changed.')
+        }
       }
     }
     observations.push(result)
