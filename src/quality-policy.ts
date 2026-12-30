@@ -3,6 +3,7 @@ import { assert } from './contract.ts'
 import { checkSchema } from './schema.ts'
 import { validateStaticPolicy } from './static-application.ts'
 import { localCommand } from './local-development.ts'
+import {validatePackageBrowser} from './package-development.ts'
 
 export const qualityBinding = 'factory-node-verifier'
 export const qualityKinds = ['build', 'test', 'browser'] as const
@@ -16,15 +17,26 @@ export function qualityPolicy(contract: any) {
   const config = contract.verification
   if (!config) return []
   if (config.version === 3) {
+    const packageBrowser=config.package_browser?validatePackageBrowser(config.package_browser):undefined
     const gates=contract.quality.gates.map((item:any)=>{
       assert(item.required && item.command_ref && item.evidence_required.includes('gate.json'),
         'QUALITY_BINDING','Local acceptance gates require explicit approved commands and durable adapter evidence.')
+      if(packageBrowser && item.id==='browser') {
+        const command=contract.commands.find((entry:any)=>entry.id===item.command_ref)
+        assert(config.browser_required===true && item.command_ref==='browser' && command?.executable==='reviewed-package-browser' &&
+          command.cwd==='.' && command.args.length===0 && command.environment_refs.length===0 && command.timeout_seconds<=60,
+        'BROWSER_BINDING','Use the approved package browser command and bounded deadline.')
+        return {gate:'browser',kind:'browser' as const,required:true,timeoutMs:command.timeout_seconds*1000}
+      }
       return {gate:item.id as string, kind:'node' as const, required:true,
         timeoutMs:localCommand(contract,item.command_ref).timeout_seconds*1000}
     })
     assert(gates.length>0 && gates.length<=8 && gates.length===contract.commands.length &&
       new Set(contract.quality.gates.map((item:any)=>item.command_ref)).size === gates.length &&
-      contract.quality.browser_matrix.length===0 && contract.quality.visual_baseline_ref===null,
+      (packageBrowser? gates.at(-1)?.kind==='browser' && gates.some(gate=>gate.gate==='build') &&
+        JSON.stringify(contract.quality.browser_matrix.map((item:any)=>item.viewport))===JSON.stringify(packageBrowser.viewports) &&
+        contract.quality.browser_matrix.every((item:any)=>item.engine==='chromium' && item.channel_policy==='pinned-edge'):
+        contract.quality.browser_matrix.length===0) && contract.quality.visual_baseline_ref===null,
     'QUALITY_BINDING','Use up to eight reviewed local Node gates. Browser tooling requires its own reviewed binding.')
     return gates
   }

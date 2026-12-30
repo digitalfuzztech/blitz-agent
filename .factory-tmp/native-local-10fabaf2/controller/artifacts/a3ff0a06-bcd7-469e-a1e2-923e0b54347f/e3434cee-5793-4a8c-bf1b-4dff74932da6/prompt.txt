@@ -1,0 +1,7 @@
+Read the approved project instructions, plan within this turn, and implement as the only writer. Do not delegate.
+Requirement: Extract the existing inventory reveal into a reusable React component in its own file under src/. Use that component from src/main.jsx. Preserve the heading, Show inventory button, and the existing hidden-then-revealed stocked products count. Keep the protected browser selectors and existing stock-counting behavior. Change only source files under src/ and use the existing dependencies.
+Approved app directories: ["src"]. Create, change or delete app files only inside them. Do not change checks, tooling or instructions, use Git or external integrations.
+
+Required browser interactions: [{"op":"text","target":"h1","expected":"Package preflight"},{"op":"click","target":"#show","expected":null},{"op":"text","target":"#count","expected":"2 stocked products"}]. Keep the approved assertions and build configuration unchanged.
+
+Return the structured result after implementing. The controller will independently verify all gates.

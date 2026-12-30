@@ -8,6 +8,11 @@ import {directoryEffects,localCommand} from '../src/local-development.ts'
 import {inspectLocalProject,runLocalGit} from '../src/local-onboarding.ts'
 import {parseWriterFinal} from '../src/execution-adapter.ts'
 import {inspectGitHubSkill,importGitHubSkill} from '../src/local-skill-import.ts'
+import {copyPackages,packageInvocation,packageTool,stagePackage} from '../src/package-development.ts'
+import {digest} from '../src/execution-adapter.ts'
+import {reviewNpmLock} from '../src/package-provisioning.ts'
+import {serveBrowserAssets} from '../src/package-browser-worker.ts'
+import {request} from 'node:http'
 
 test('local directory effects allow application adds, edits and deletions while protecting metadata',()=>{
   const result=directoryEffects({'src/':'dir','src/old.js':'gone','src/main.js':'before','test/test.js':'wanted'},
@@ -56,6 +61,107 @@ test('local final envelopes tolerate Markdown formatting without ignoring invali
   assert.deepEqual(parseWriterFinal(surrounded,true),{status:'ok'})
   assert.throws(()=>parseWriterFinal(surrounded))
   assert.throws(()=>parseWriterFinal(surrounded+'different result',true))
+})
+
+test('package onboarding proposes installed direct gates and reports browser review independently',()=>{
+  const root=mkdtempSync(path.join(realpathSync.native(tmpdir()),'blitz-package-inspect-'))
+  try {
+    const put=(relative:string,text:string)=>{
+      const file=path.join(root,relative)
+      mkdirSync(path.dirname(file),{recursive:true})
+      writeFileSync(file,text)
+    }
+    put('src/main.tsx','export const app = 1')
+    put('package.json',JSON.stringify({packageManager:'npm@11',dependencies:{react:'19',vite:'7','@tanstack/react-router':'1'},
+      devDependencies:{typescript:'5',eslint:'9',vitest:'3'},scripts:{build:'vite build',lint:'eslint .',test:'vitest'}}))
+    put('package-lock.json','{}')
+    put('tsconfig.json','{}')
+    for (const file of ['vite/bin/vite.js','vite/dist/node/index.js','typescript/bin/tsc','eslint/bin/eslint.js','vitest/vitest.mjs']) put('node_modules/'+file,'')
+    const proposal=inspectLocalProject(root)
+    assert.deepEqual(proposal.blockers,[])
+    assert.deepEqual(proposal.stack,['TypeScript','React','Vite','TanStack'])
+    assert.equal(proposal.packageProject?.manager,'npm')
+    assert.equal(proposal.packageProject?.browser,true)
+    assert.deepEqual(proposal.commands.map(command=>command.id),['typecheck','build','lint','test'])
+    assert.deepEqual(proposal.commands.at(-1)?.args,['vitest/vitest.mjs','run'])
+    assert(!proposal.files.some(file=>file.path.startsWith('node_modules/')))
+    put('pnpm-lock.yaml','{}')
+    assert(inspectLocalProject(root).blockers.some(reason=>reason.includes('single consistent')))
+  } finally { rmSync(root,{recursive:true}) }
+})
+
+test('package tool bindings reject replacement and argument regrouping, and the gate stages only verified bytes',()=>{
+  const root=mkdtempSync(path.join(realpathSync.native(tmpdir()),'blitz-package-gate-'))
+  try {
+    const tool='vite/bin/vite.js', installed=path.join(root,'node_modules')
+    mkdirSync(path.join(installed,'vite','bin'),{recursive:true})
+    writeFileSync(path.join(installed,tool),'reviewed')
+    const api='vite/dist/node/index.js'
+    mkdirSync(path.join(installed,'vite','dist','node'),{recursive:true})
+    writeFileSync(path.join(installed,api),'reviewed API')
+    const copied=path.join(root,'copy')
+    copyPackages(root,copied)
+    const contract={verification:{package_entries:[{path:tool,sha256:digest('reviewed')},{path:api,sha256:digest('reviewed API')}]}}
+    assert(packageTool(contract,{id:'build',args:[tool,'build','--mode','test']},copied))
+    assert.throws(()=>packageTool(contract,{id:'build',args:[tool,'build --mode test']},copied),{code:'PACKAGE_BINDING'})
+    assert.equal(packageInvocation('build','vite build && npm install'),undefined)
+    assert.equal(packageInvocation('test','npx vitest'),undefined)
+    writeFileSync(path.join(copied,tool),'replacement')
+    assert.throws(()=>packageTool(contract,{id:'build',args:[tool,'build']},copied),{code:'PACKAGE_BINDING'})
+    writeFileSync(path.join(root,'main.ts'),'safe')
+    writeFileSync(path.join(root,'.git'),'private')
+    const config={'main.ts':digest('safe'),'.git':digest('private')}
+    stagePackage(root,path.join(root,'stage'),config)
+    assert.equal(readFileSync(path.join(root,'stage','main.ts'),'utf8'),'safe')
+    assert.throws(()=>readFileSync(path.join(root,'stage','.git')),{code:'ENOENT'})
+    writeFileSync(path.join(root,'main.ts'),'changed')
+    assert.throws(()=>stagePackage(root,path.join(root,'changed'),config),{code:'WORKSPACE_EFFECTS'})
+  } finally { rmSync(root,{recursive:true}) }
+})
+
+test('Windows provisioning accepts a frozen integrity-pinned npm graph and refuses alternate sources',()=>{
+  const payload=(value:unknown)=>Buffer.from(JSON.stringify(value))
+  const root={name:'lock-fixture',dependencies:{example:'~1.0.0'}}
+  const item={resolved:'https://registry.npmjs.org/example/-/example-1.0.0.tgz',
+    integrity:'sha512-'+Buffer.alloc(64).toString('base64')}
+  const packages={'':root,'node_modules/example':item}
+  const lock=()=>payload({lockfileVersion:3,packages})
+  assert.equal(reviewNpmLock(payload(root),lock()).packages,1)
+  for(const url of ['file:///x.tgz','https://example.test/x.tgz','https://token@registry.npmjs.org/x.tgz']) {
+    assert.throws(()=>reviewNpmLock(payload(root),payload({lockfileVersion:3,
+      packages:{...packages,'node_modules/example':{...item,resolved:url}}})),{code:'PACKAGE_LOCK'})
+  }
+  assert.throws(()=>reviewNpmLock(payload({...root,dependencies:{example:'2.0.0'}}),lock()),{code:'PACKAGE_LOCK'})
+})
+
+test('the browser loopback server serves only hash-approved static files and denies proxy destinations',async()=>{
+  const root=mkdtempSync(path.join(realpathSync.native(tmpdir()),'blitz-browser-assets-'))
+  const html='<p>approved static export</p>'
+  try {
+    writeFileSync(path.join(root,'index.html'),html)
+    writeFileSync(path.join(root,'withheld.txt'),'not in the asset manifest')
+    await assert.rejects(serveBrowserAssets(root,{'index.html':digest('different')}),{message:'browser-assets'})
+    const site=await serveBrowserAssets(root,{'index.html':digest(html)})
+    try {
+      const loaded=await fetch(site.origin)
+      assert.equal(await loaded.text(),html)
+      assert.match(loaded.headers.get('content-security-policy')!,/worker-src 'none'/)
+      assert.equal((await fetch(site.origin+'/withheld.txt')).status,404)
+      const proxyStatus=await new Promise<number|undefined>((resolve,reject)=>{
+        const conn=request(site.origin,{path:'http://example.invalid/index.html'},res=>{res.resume();resolve(res.statusCode)})
+        conn.on('error',reject)
+        conn.end()
+      })
+      assert.equal(proxyStatus,403)
+      const tunnel=await new Promise<string|undefined>((resolve,reject)=>{
+        const conn=request(site.origin,{method:'CONNECT',path:'example.invalid:443'})
+        conn.on('connect',(_response,socket)=>{socket.destroy();reject(Error('Unexpected tunnel'))})
+        conn.on('error',(error:NodeJS.ErrnoException)=>resolve(error.code))
+        conn.end()
+      })
+      assert.equal(tunnel,'ECONNRESET')
+    } finally {site.close()}
+  } finally {rmSync(root,{recursive:true})}
 })
 
 test('GitHub skill import pins the Markdown and excludes bundled execution files',()=>{

@@ -1,0 +1,39 @@
+{
+  "durationMs": 2958,
+  "receipt": {
+    "executionId": "dc6e0fa4-f008-4aa2-86c8-0fc86193d911",
+    "pid": 29032,
+    "created": "134431318216998369",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "artifacts": [
+    {
+      "file": "package-build.json",
+      "sha256": "f11dd31950a8c3795b11544df67358b3358aa153907d8f34db464c502286ceb8"
+    }
+  ],
+  "output": {
+    "stdoutBytes": 406,
+    "stderrBytes": 0,
+    "stdoutSha256": "d194901c666263796993069aa986dd11caf428c0e28a8347257c1095a0dff2fd",
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "gate": "build",
+  "kind": "node",
+  "required": true,
+  "projectId": "native-local-10fabaf2",
+  "taskId": "web-react-vite-live-acceptance",
+  "executionId": "a3ff0a06-bcd7-469e-a1e2-923e0b54347f",
+  "contractHash": "88fcd743bb7619aa06bdc07fb13df9bd7c5cc01ba84718cc2105930b24f09e4b",
+  "artifact": "a3ff0a06-bcd7-469e-a1e2-923e0b54347f/dc6e0fa4-f008-4aa2-86c8-0fc86193d911/gate.json",
+  "snapshotHash": "3d39d35ab5dc9fdf28a49397ec1aefd6f5ea83ea5c5ace355e3832e2614dffda"
+}

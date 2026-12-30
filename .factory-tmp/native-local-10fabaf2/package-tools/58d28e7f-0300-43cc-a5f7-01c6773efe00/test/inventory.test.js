@@ -1,0 +1,1 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import {countStock} from '../src/inventory.ts'; test('inventory excludes empty stock',()=>assert.equal(countStock([2,0,1]),2));

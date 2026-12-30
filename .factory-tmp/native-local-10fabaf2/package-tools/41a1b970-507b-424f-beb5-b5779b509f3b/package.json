@@ -1,0 +1,1 @@
+{"name":"package-project","type":"module","scripts":{"build":"vite build","lint":"eslint src"},"devDependencies":{"vite":"*","react":"*","react-dom":"*","typescript":"*","eslint":"*"}}

@@ -3,11 +3,12 @@ import {artifactBytes,digest} from './execution-adapter.ts'
 import {assert,canonical} from './contract.ts'
 import {verifyEffects} from './workspace-effects.ts'
 import type {Manifest,Change} from './workspace-effects.ts'
+import {packageRoot,packageTool,reviewedPackage} from './package-development.ts'
 
 export const localOperation = 'trusted-local-development'
 export const reviewedNode = 'reviewed-node'
 const ordinary = /^[a-z0-9][a-z0-9_.-]*(?:\/[a-z0-9][a-z0-9_.-]*)*$/i
-const protectedPart = /^(?:node_modules|package(?:-lock)?\.json|(?:yarn|pnpm)[.-]lock(?:\.yaml)?|factory\.project\.json|agents\.md)$/i
+const protectedPart = /^(?:node_modules|package(?:-lock)?\.json|npm-shrinkwrap\.json|(?:yarn|pnpm)[.-]lock(?:\.yaml)?|bun\.lockb?|factory\.project\.json|agents\.md|[^/]+\.config\.[^/]+|tsconfig[^/]*\.json)$/i
 export function applicationPath(file:string) {
   return ordinary.test(file.replace(/\/$/,'')) && !file.split('/').some(part=>protectedPart.test(part))
 }
@@ -55,8 +56,10 @@ export function localCommand(contract:any,ref:string) {
   const nodeCheck = args?.length===2 && args[0]==='--check' && applicationPath(args[1]) && /\.[cm]?js$/i.test(args[1])
   const nodeTest = args?.length===3 && args[0]==='--test' && args[1]==='--test-reporter=tap' &&
     reviewed.includes(args[2]) && /\.[cm]?js$/i.test(args[2])
-  assert(command?.executable===reviewedNode && command.cwd==='.' && command.environment_refs.length===0 &&
-    command.timeout_seconds<=300 && (reviewedScript||nodeCheck||nodeTest),
+  const tool=command?.executable===reviewedPackage?
+    packageTool(contract,command,path.join(packageRoot(contract.reporting.artifact_root),'node_modules')):undefined
+  assert(command?.cwd==='.' && command.environment_refs.length===0 && command.timeout_seconds<=300 &&
+    (tool || command.executable===reviewedNode && (reviewedScript||nodeCheck||nodeTest)),
   'QUALITY_BINDING','Use exact Node syntax checks, a reviewed Node test entry, or a pinned reviewed Node build entry.')
-  return command as {args:string[];timeout_seconds:number}
+  return {...command,tool} as {args:string[];timeout_seconds:number;tool?:{path:string;sha256:string;apiHash?:string}}
 }

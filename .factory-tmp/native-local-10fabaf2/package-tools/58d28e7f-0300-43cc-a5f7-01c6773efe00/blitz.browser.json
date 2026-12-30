@@ -1,0 +1,1 @@
+{"output":"dist","route":"/","viewports":[{"width":1440,"height":900},{"width":390,"height":844}],"checks":[{"op":"text","target":"h1","expected":"Package preflight"},{"op":"click","target":"#show","expected":null},{"op":"text","target":"#count","expected":"2 stocked products"}]}

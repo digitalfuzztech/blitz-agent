@@ -5,6 +5,8 @@ $root = Join-Path (Split-Path $PSScriptRoot) '.factory-tmp'
 $local = $spec.local -eq $true
 $family = if ($local) { '^native-local-[a-z0-9-]{4,40}$' } else { '^native-test-[a-z0-9-]{4,40}$' }
 $quality = $spec.phase -ceq 'local-quality'
+$packageGate = $quality -and $null -ne $spec.packageTool
+$stagedPackage = $quality -and $spec.stagedPackage -eq $true
 if ($spec.id -cnotmatch '^[0-9a-f-]{36}$' -or $spec.proof -cnotmatch '^[0-9a-f]{64}$' -or
     $spec.phase -cnotin @('diagnostic-read','diagnostic-write','plan','write','local-quality') -or ($quality -and !$local) -or
     (Split-Path $spec.base) -cne $root -or (Split-Path $spec.base -Leaf) -cnotmatch $family -or
@@ -71,6 +73,37 @@ if ($quality) {
   $env:FACTORY_GATE_OUTPUT = $output
   $rules += (Rule $output 'write')
 }
+if ($stagedPackage) {
+  $packageRoot = Join-Path $spec.base 'package-tools'
+  $packageWork = Join-Path $packageRoot $spec.id
+  $dependencies = Join-Path $packageRoot 'node_modules'
+  foreach ($folder in @($packageRoot,$packageWork,$dependencies)) {
+    $info = Get-Item -LiteralPath $folder
+    if (!$info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected package stage' }
+  }
+  $rules += @((Rule $dependencies 'read'), (Rule $packageWork 'write'), (Rule $env:TEMP 'write'))
+  $env:NEXT_TELEMETRY_DISABLED = '1'
+  $env:CI = '1'
+  $env:USERPROFILE = Join-Path $directory 'empty-home'
+  $env:HOME = $env:USERPROFILE
+  $env:APPDATA = $env:USERPROFILE
+  $env:PATH = (Split-Path $node) + ';' + (Join-Path $env:SystemRoot 'System32')
+}
+if ($packageGate) {
+  if (!$stagedPackage) { throw 'Missing approved package stage' }
+  $toolRelative = $spec.packageTool.path
+  if ($toolRelative -cnotin @('next/dist/bin/next','vite/bin/vite.js','typescript/bin/tsc','eslint/bin/eslint.js','vitest/vitest.mjs') -or
+      $spec.packageTool.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $spec.commandArgs[0] -cne $toolRelative) {
+    throw 'Unapproved package tool binding'
+  }
+  $toolPath = Join-Path $dependencies $toolRelative
+  while ($toolPath -and $toolPath -ne $dependencies) {
+    if ((Get-Item -LiteralPath $toolPath).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected package tool' }
+    $toolPath = Split-Path $toolPath
+  }
+  $toolPath = Join-Path $dependencies $toolRelative
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $toolPath).Hash -ine $spec.packageTool.sha256) { throw 'Package tool changed' }
+}
 $rules += '":workspace_roots" = { ' + ($relative -join ', ') + ' }'
 $profile = 'permissions.factory-controlled={ extends = ":read-only", filesystem = { ' + ($rules -join ', ') +
     ' }, network = { enabled = false, allow_local_binding = false } }'
@@ -79,7 +112,29 @@ $argsList = @($cli, '--no-daemon','--ask-for-approval','never','-c','windows.san
 if ($quality) {
   $nodeArgs = @($spec.commandArgs)
   $safePath = '^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\.[cm]?js$'
-  if (!(($nodeArgs.Count -eq 1 -and $nodeArgs[0] -cmatch $safePath) -or
+  if ($packageGate) {
+    $tail = @($nodeArgs | Select-Object -Skip 1)
+    $pattern = switch -CaseSensitive ($toolRelative) {
+      'next/dist/bin/next' { '^build( --webpack)?$' }
+      'vite/bin/vite.js' { '^build( --mode [a-z0-9_-]+)?$' }
+      'typescript/bin/tsc' { '^(--noEmit|-b)?$' }
+      'eslint/bin/eslint.js' { '^(\.|src|app|src app|--max-warnings 0)?$' }
+      'vitest/vitest.mjs' { '^(run( --run)?|--run)$' }
+    }
+    if (($tail -join ' ') -cnotmatch $pattern -or @($tail | Where-Object { $_ -match '\s' }).Count) {
+      throw 'Unapproved package gate arguments'
+    }
+    if ($toolRelative -ceq 'vite/bin/vite.js') {
+      $api = Join-Path $dependencies 'vite\dist\node\index.js'
+      $worker = Join-Path $packageWork '.factory-vite.mjs'
+      foreach ($file in @($api,$worker)) {
+        if ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected Vite binding' }
+      }
+      if ((Get-FileHash -Algorithm SHA256 -LiteralPath $api).Hash -ine $spec.packageTool.apiHash -or
+          (Get-FileHash -Algorithm SHA256 -LiteralPath $worker).Hash -ine $spec.viteWorkerHash) { throw 'Vite build binding changed' }
+      $nodeArgs = @($worker,$api) + $tail
+    } else { $nodeArgs = @($toolPath) + $tail }
+  } elseif (!(($nodeArgs.Count -eq 1 -and $nodeArgs[0] -cmatch $safePath) -or
       ($nodeArgs.Count -eq 2 -and $nodeArgs[0] -ceq '--check' -and $nodeArgs[1] -cmatch $safePath) -or
       ($nodeArgs.Count -eq 3 -and $nodeArgs[0] -ceq '--test' -and $nodeArgs[1] -ceq '--test-reporter=tap' -and $nodeArgs[2] -cmatch $safePath))) {
     throw 'Unapproved Node gate arguments'
@@ -139,10 +194,12 @@ console.log('CONTROLLED_MXC_OK');
     (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $directory 'prompt.txt')))
 }
 $command = ($argsList | ForEach-Object { Quote-Native $_ }) -join ' '
-[FactoryJob]::Run($cli, $command, $spec.work, $directory, $spec.id, $spec.controller,
-  $spec.deadline, 0, 8000, $false, [string[]]@($cli,$node),
-  [string[]]@('1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2',
-      'd14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11'))
+$cwd = if ($stagedPackage) { $packageWork } else { $spec.work }
+$launchFiles = @($cli,$node)
+$launchHashes = @('1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2',
+    'd14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11')
+[FactoryJob]::Run($cli, $command, $cwd, $directory, $spec.id, $spec.controller,
+  $spec.deadline, 0, 8000, $false, [string[]]$launchFiles,[string[]]$launchHashes)
 if (Test-Path -LiteralPath (Join-Path $directory 'receipt.json') -PathType Leaf) {
   [Console]::Error.WriteLine("FACTORY_SUPERVISOR_COMPLETED=$($spec.proof)")
 }

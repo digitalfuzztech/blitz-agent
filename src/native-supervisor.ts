@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { assert } from './contract.ts'
-import { digest, directoryIdentity, readTermination, verifyPinnedFiles } from './execution-adapter.ts'
+import { artifactBytes,digest, directoryIdentity, readTermination, verifyPinnedFiles } from './execution-adapter.ts'
 import type { Capture, ProcessIdentity } from './execution-adapter.ts'
 import * as native from './native-acceptance-policy.ts'
 import pathWin from 'node:path/win32'
@@ -17,6 +17,7 @@ import { qualityPolicy } from './quality-policy.ts'
 import { localCommand } from './local-development.ts'
 import { manifest } from './workspace-effects.ts'
 import { qualityInput } from './static-application.ts'
+import { packageBuildEvidence,packageRoot,stagePackage } from './package-development.ts'
 
 const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
 const max = 1024 * 1024
@@ -120,16 +121,67 @@ export async function superviseQuality(taskId: string, directory: string, gateId
       'QUALITY_BINDING', 'Quality gate is not covered by the registered binding.')
     const config = loaded.contract.verification
     const work = typeof expectedWork === 'string' ? { [config.input]: expectedWork } : expectedWork
-    if (gate.kind==='node') {
+    if (config.version===3) {
       verifyPinnedFiles()
       assert(typeof expectedWork!=='string' && run.controlled.authHome === task.queueApproval?.authHome &&
         directoryIdentity(isolatedHome(run.controlled.authHome))===task.queueApproval?.authIdentity,
       'AUTH_ISOLATION','Local quality requires the approved native execution binding.')
       assert(JSON.stringify(manifest(layout.work))===JSON.stringify(work),
         'WORKSPACE_EFFECTS','The approved workspace changed before the local command could run.')
+      const storage=packageRoot(loaded.contract.reporting.artifact_root)
+      if(gate.kind==='browser') {
+        const browserConfig=config.package_browser
+        const prior=run.controlled.phases.find((entry:any)=>entry.phase==='quality' && entry.result?.gate==='build')
+        assert(browserConfig && config.package_browser_host===true && prior?.result?.status==='PASS' && prior.result.snapshotHash===digest(JSON.stringify(work)) &&
+          prior.result.contractHash===loaded.hash && /^[0-9a-f-]{36}$/.test(prior.id) && canonical(storage)===storage,
+        'BROWSER_BINDING','Browser verification requires the original passing application build for this snapshot.')
+        const buildStage=path.join(storage,prior.id)
+        const evidence=artifactBytes(path.join(run.directory,prior.id,'gate-output'),'package-build.json')
+        assert(prior.result.artifacts?.some(({file,sha256}:any)=>file==='package-build.json' && sha256===digest(evidence)) &&
+          JSON.stringify(packageBuildEvidence(buildStage))===evidence.toString('utf8'),
+        'PACKAGE_ARTIFACT','The retained build changed before browser verification.')
+        const assetRoot=path.join(directory,'browser-assets')
+        mkdirSync(assetRoot)
+        const prefix=browserConfig.output+'/'
+        const assets:Record<string,string>=Object.create(null)
+        for(const output of JSON.parse(evidence.toString('utf8'))) {
+          if(!output.file.startsWith(prefix)) continue
+          const relative=output.file.slice(prefix.length)
+          assert(/^(?:[a-z0-9_.-]+\/)*[a-z0-9_.-]+$/i.test(relative) &&
+            relative.split('/').every((part:string)=>part!=='.' && part!=='..'),
+          'PACKAGE_ARTIFACT','Unsupported browser artifact path.')
+          const bytes=readFileSync(path.join(buildStage,output.file))
+          assert(digest(bytes)===output.sha256,'PACKAGE_ARTIFACT','Browser asset changed during staging.')
+          const file=path.join(assetRoot,relative)
+          mkdirSync(path.dirname(file),{recursive:true})
+          writeFileSync(file,bytes,{flag:'wx'})
+          assets[relative]=output.sha256
+        }
+        assert(Object.keys(assets).some(file=>file.endsWith('.html')),'BROWSER_BINDING','An explicit static application export is required.')
+        const browserHashes=['package-browser-worker.ts','browser-verifier.ts','quality-page.ts'].map(file=>
+          digest(readFileSync(new URL(file,import.meta.url))))
+        const browserInput=Buffer.from(JSON.stringify({viewports:browserConfig.viewports,expected:browserConfig,assets,assetRoot,
+          route:browserConfig.route,
+          output:path.join(directory,'gate-output')}))
+        writeFileSync(path.join(directory,'browser.json'),browserInput,{flag:'wx'})
+        spec={kind:'package-browser',workerHash:digest(readFileSync(new URL('./quality-worker.ts',import.meta.url))),
+          browserHashes,browserInputHash:digest(browserInput)}
+      } else {
       const definition=loaded.contract.quality.gates.find((item:any)=>item.id===gateId)
+      const command=localCommand(loaded.contract,definition.command_ref)
+      const stagedPackage=Array.isArray(config.package_entries)
+      if(stagedPackage) assert(canonical(storage)===storage,'PACKAGE_BINDING','Package staging root is redirected.')
+      const packageWork=stagedPackage?path.join(storage,path.basename(directory)):undefined
+      if(packageWork) stagePackage(layout.work,packageWork,work)
+      let viteWorkerHash:string|undefined
+      if(command.tool?.apiHash && packageWork) {
+        const worker=readFileSync(new URL('./vite-build.mjs',import.meta.url))
+        writeFileSync(path.join(packageWork,'.factory-vite.mjs'),worker,{flag:'wx'})
+        viteWorkerHash=digest(worker)
+      }
       spec={phase:'local-quality',...layout,local:true,home:run.controlled.authHome,specialists:0,
-        commandArgs:localCommand(loaded.contract,definition.command_ref).args}
+        commandArgs:command.args, packageTool:command.tool,viteWorkerHash,stagedPackage}
+      }
       writeFileSync(path.join(directory,'gate-input.json'),JSON.stringify(work),{flag:'wx'})
       for (const name of ['empty-home','runtime-temp','gate-output']) mkdirSync(path.join(directory,name))
     } else {

@@ -1,0 +1,18 @@
+{
+  "durationMs": 1208,
+  "receipt": {
+    "executionId": "quality-test",
+    "pid": 39496,
+    "created": "134431304096667347",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified"
+}

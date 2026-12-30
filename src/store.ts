@@ -24,6 +24,7 @@ import { assertB403RecoveryState, b403Task, b403Project, b403Writer, b403Plan, v
 import { snapshot, sameWorkspace, equivalentSource, indexDrift, legacyB401Identity, reviewLegacyIndex } from './git-index-evidence.ts'
 import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { durableQuality, supportedQualityPhase, writerEvidence } from './managed-checkpoint.ts'
+import { packageBuildEvidence, packageRoot } from './package-development.ts'
 import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
 import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
 import { verifyQualityInput, staticWriterPolicy } from './static-application.ts'
@@ -310,6 +311,10 @@ export class FactoryStore {
       'NATIVE_APPROVAL','Queued non-model verification uses a reviewed local project.')
       assert(validation.status === 'valid' && contract?.controlled_native && validation.hash === input.approvedContractHash,
         'NATIVE_APPROVAL', 'Approve the exact valid synthetic project contract before enqueueing.')
+      assert(input.verificationOnly===true || contract.verification?.browser_required!==true || contract.verification?.package_browser,
+        'BROWSER_BINDING', 'This package project needs a verified application browser binding before managed development.')
+      assert(!contract.verification?.package_browser || contract.verification.package_browser_host===true,
+        'BROWSER_APPROVAL', 'Approve the host browser boundary for this trusted project before queueing.')
       this.scheduledCost(contract, input.costReviewed === true)
       assert(!input.requireSpecialist || (contract.expertise.delegation.mode === 'conditional' &&
         contract.expertise.delegation.max_concurrent_agents === 2), 'NATIVE_APPROVAL', 'The contract does not authorize a specialist.')
@@ -317,6 +322,9 @@ export class FactoryStore {
         acceptance: [`structured-output:${contract.execution.result_gate}`] })
       const { plan, home } = this.executionPreflight(task.id, input.authHome)
       assert([controlled.operation,localOperation].includes(plan.policy) && plan.revision, 'NATIVE_APPROVAL', 'The approved revision and managed layout are required.')
+      if(!input.verificationOnly && contract.verification?.package_entries) {
+        this.requirePackagePreflight(projectId,input.approvedContractHash,contract,plan.layout!)
+      }
       assert(process.env.LOCALAPPDATA && path.dirname(home) === canonical(path.join(process.env.LOCALAPPDATA, 'Temp')),
         'AUTH_ISOLATION', 'The scheduled authentication home must be a direct child of the native Windows Temp directory.')
       task.queueApproval = { contractHash: input.approvedContractHash, workspaceRevision: plan.revision,
@@ -567,6 +575,20 @@ export class FactoryStore {
     return this.runControlledWorkflow(id, input, signal, verificationOnly)
   }
 
+  private requirePackagePreflight(projectId:string,hash:string,contract:any,layout:ReturnType<typeof controlled.controlledLayout>) {
+    const work=snapshot(layout)
+    const fingerprint=digest(JSON.stringify(work.work))
+    const candidate=this.listTasks(projectId).find(candidate=>{
+      const execution=candidate.runs.at(-1)?.execution
+      return !candidate.claim && (candidate.state==='awaiting_review'||candidate.state==='succeeded') &&
+        execution?.contractHash===hash && execution.result?.qualitySnapshot===fingerprint &&
+        execution.result.effectsUncertain===false && (execution.result.outcome==='verification-only'||candidate.state==='succeeded')
+    })
+    const prior=candidate?.runs.at(-1)?.execution
+    assert(candidate && prior && qualityDecision(qualityPolicy(contract),durableQuality(candidate,prior,contract,work,true))==='pass',
+    'PACKAGE_PREFLIGHT','Run project verify for this package snapshot before approving development.')
+  }
+
   async runScheduled(id: string, revision: number, token: string, signal?: AbortSignal) {
     this.schedulerAdmission(token, signal)
     const task = this.task(id)
@@ -586,6 +608,12 @@ export class FactoryStore {
       'ISOLATED_EXECUTION_UNSUPPORTED', 'Use the local Windows factory registry for the approved workflow.')
     assert(!this.task(id).queueApproval || schedulerToken, 'SCHEDULER_REQUIRED', 'Use the scheduler for an approved queued task.')
     const { task, project, contract, plan } = this.executionPreflight(id, input.authHome)
+    assert(verificationOnly || contract.verification?.browser_required!==true || contract.verification?.package_browser,
+      'BROWSER_BINDING', 'This package project needs a verified application browser binding before managed development.')
+    assert(!contract.verification?.package_browser || contract.verification.package_browser_host===true,
+      'BROWSER_APPROVAL', 'Approve the host browser boundary for this trusted project before running.')
+    if(!verificationOnly && contract.verification?.package_entries && plan.layout)
+      this.requirePackagePreflight(task.projectId,input.approvedContractHash,contract,plan.layout)
     const previous = task.runs.at(-1)?.execution
     const offlineRepair = verificationOnly && task.state === 'failed' &&
       previous?.result?.outcome === 'verification-only' && previous.result.deterministicFailure === true &&
@@ -598,7 +626,8 @@ export class FactoryStore {
       verificationOnly, schedulerToken, signal }
     const layout = plan.layout
     const local=plan.policy===localOperation
-    const separatePlan=!local || input.requireSpecialist===true
+    const separatePlan=!local || input.requireSpecialist===true || Boolean(contract.verification?.package_entries &&
+      (contract.expertise.delegation.mode==='conditional' || contract.expertise.skills.some((entry:any)=>!entry.required)))
     const gateDefinitions = qualityPolicy(contract)
     const reserve=gateDefinitions.reduce((sum,gate)=>sum+gate.timeoutMs,0)
     const timePolicy = local ? {qualityReserveMs:reserve+10000,minimumRepairMs:reserve+80000} :
@@ -694,7 +723,7 @@ export class FactoryStore {
             `Requirement: ${task.request}`,
             `Read applicable project instructions: ${JSON.stringify(contract.instructions.project_files)}.`,
             `Use exactly these required gate IDs: ${JSON.stringify(planLimits.gates)}. Tool IDs: ${JSON.stringify(planLimits.tools)}.`,
-            `Approved edit paths for the later writer: ${JSON.stringify(layout.targetPaths)}. Repair limit: ${planLimits.repairs}.`,
+            `Approved ${local?'application directories':'edit paths'} for the later writer: ${JSON.stringify(local?layout.writeDirectories:layout.targetPaths)}. Repair limit: ${planLimits.repairs}.`,
             workItemInstruction,
             'Keep the plan short. Do not include private reasoning or raw tool payloads.',
             `Skill catalogue references: ${JSON.stringify(skillRefs)}. Suggest relevant IDs from this list only.`,
@@ -738,6 +767,9 @@ export class FactoryStore {
             `Approved paths: ${JSON.stringify(layout.targetPaths)}. Do not change other files or use Git, network or external integrations.`,
           development ? `Verified planning handoff: ${JSON.stringify(development)}.` : '',
           ...staticWriterPolicy(contract.verification),
+          ...(contract.verification?.package_browser?[
+            `Required browser interactions: ${JSON.stringify(contract.verification.package_browser.checks)}. Keep the approved assertions and build configuration unchanged.`
+          ]:[]),
           ...skillInstructions.map(skill => `Reviewed skill ${skill.evidence.id}:\n${skill.instructions}`),
           started.task.repairs ? `Bounded repair. Fix only these observed failures: ${JSON.stringify(
             (ready.runs.at(-1)?.execution?.result?.gates as QualityObservation[] | undefined)
@@ -819,7 +851,12 @@ export class FactoryStore {
         }
         const qualityHash = digest(JSON.stringify(qualityStart.work))
         const observations = [...completed]
+        let browserDependencyFailure:QualityObservation|undefined
         for (const gate of gateDefinitions.slice(completed.length)) {
+          if(gate.kind==='browser' && contract.verification.package_browser) {
+            browserDependencyFailure=observations.find(item=>item.gate==='build' && item.status!=='PASS')
+            if(browserDependencyFailure) break
+          }
           assert(!signal?.aborted && deadline > this.now(), 'QUALITY_BINDING', 'No quality execution budget remains.')
           const phaseId = randomUUID()
           const directory = path.join(execution.directory, phaseId)
@@ -831,9 +868,17 @@ export class FactoryStore {
             () => record(() => {}), signal, token)
           assert(verifyQualityInput(contract.verification,artifactBytes(directory,'gate-input.json'),qualityStart.work),
             'WORKSPACE_EFFECTS','Staged quality input changed during the gate.')
-          const gateConfig=gate.kind==='node'? {nodeTest:localCommand(contract,
-            contract.quality.gates.find((item:any)=>item.id===gate.gate).command_ref).args[0]==='--test'} : contract.verification
-          const evidence = qualityEvidence(capture, trustedNativeCapture(capture, directory), directory,
+          const commandRef=contract.quality.gates.find((item:any)=>item.id===gate.gate).command_ref
+          const command=gate.kind==='node'?localCommand(contract,commandRef):undefined
+          const gateConfig=command? {nodeTest:command.args[0]==='--test'} : contract.verification
+          const trusted=trustedNativeCapture(capture,directory)
+          if (command?.tool && commandRef==='build' && trusted && capture.receipt?.exitCode===0 &&
+              !capture.reason && !capture.receipt.terminated) {
+            const stage=path.join(packageRoot(contract.reporting.artifact_root),phaseId)
+            const manifest=packageBuildEvidence(stage)
+            writeFileSync(path.join(directory,'gate-output','package-build.json'),JSON.stringify(manifest),{flag:'wx'})
+          }
+          const evidence = qualityEvidence(capture, trusted, directory,
             gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport),gateConfig)
           const observation = { ...evidence, gate: gate.gate, kind: gate.kind, required: gate.required, projectId: task.projectId,
             taskId: id, executionId: execution.id, contractHash: execution.contractHash,
@@ -846,7 +891,8 @@ export class FactoryStore {
         const finalSnapshot = takeSnapshot()
         const unchanged = sameWorkspace(qualityStart, finalSnapshot)
         const decision = unchanged && this.now() <= deadline && !observations.some(item => item.status === 'UNCERTAIN')
-          ? qualityDecision(gateDefinitions, observations) : 'hold'
+          ? browserDependencyFailure ? browserDependencyFailure.category==='deterministic'?'repair':'block':
+            qualityDecision(gateDefinitions, observations) : 'hold'
         return this.transaction(() => {
           const { task: currentTask, run, execution: current } = this.executionOwner(id, token, execution.id)
           assert(currentTask.state === 'verifying' && this.lookup(task.projectId).validation.hash === current.contractHash,
@@ -867,6 +913,8 @@ export class FactoryStore {
               decision === 'repair' ? 'Required quality gate failed. Review its deterministic evidence.' :
                 'Required quality tooling was unavailable. Resolve the recorded gate before running again.', this.now())
           }
+          if (contract.verification.browser_required===true && !contract.verification.package_browser) return this.update(currentTask,'blocked',
+            'Offline package checks passed. Application browser verification remains unbound.',this.now())
           delete current.investigation
           if (contract.verification.review) current.controlled!.reviewCheckpoint = { snapshotHash: qualityHash, verificationOnly }
           return this.update(currentTask, contract.verification.review ? 'awaiting_review' : 'succeeded',

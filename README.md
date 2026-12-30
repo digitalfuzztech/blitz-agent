@@ -16,11 +16,12 @@ The `schema` command emits the full JSON Schema for `factory.project.json`. Two 
 
 ### Trusted local projects
 
-Use the same CLI from the PhpStorm terminal. The guided adapter supports small, dependency-free Node.js projects with source under `src`, `app` or `lib` and reviewed tests in a separate folder.
+Use the same CLI from the PhpStorm terminal. Dependency-free Node.js remains the accepted live workflow. Guided onboarding also identifies standalone JavaScript and TypeScript packages, including React, Vite, Next.js and TanStack dependencies, and proposes matching offline checks from the local installation.
 
 ```powershell
 node src/cli.ts project onboard <path>
 node src/cli.ts project new <new-path>
+node src/cli.ts project verify <project-id>
 node src/cli.ts develop <project-id> "Describe the change and its acceptance criteria"
 node src/cli.ts queue status
 node src/cli.ts task get <task-id>
@@ -29,7 +30,11 @@ node src/cli.ts task review-guided <task-id>
 
 Choose `onboard` for an existing project or `new` for a Node starter. Review the files, write directories, commands and budget printed by the prompt. Blitz creates and registers a disposable copy and Git worktree, leaving the source project intact. For each development task, review the scope and choose `run` or `enqueue`. The terminal accepts the dedicated temporary authentication-home path as input or from the session's `BLITZ_AUTH_HOME`. The scheduler holds one active claim. A stale claim with unresolved effects blocks dispatch.
 
-`project verify <project-id>` runs permission diagnostics and reviewed gates without a model request. Reviewed direct Node commands include syntax checks, the Node test runner, and an approved build entry. Build scripts can send named artifacts to `FACTORY_GATE_OUTPUT`. The controller retains receipt, test count, artifact hashes and observed changes. Open the reported worktree in PhpStorm or Air and review the delivery there. Generic browser, TypeScript compiler, package installation and npm lifecycle bindings require their own verified adapter. Existing synthetic Edge gates keep their original scope.
+`project verify <project-id>` runs permission diagnostics and reviewed gates without a model request. Existing local dependencies can be reused. For a reviewed public npm lockfile, onboarding can offer `registry` and show the lock digest before approval. This runs `npm ci` in a separate disposable directory with isolated npm configuration, a private cache, and lifecycle scripts disabled. Frozen provisioning for other lock formats, private registry credentials, shell scripts and linked workspaces remain outside this path.
+
+Package gates run under MXC against a disposable copy of the verified snapshot with read-only dependencies and offline access. TypeScript, ESLint, Node tests and a real React/Vite build passed together on Windows. Common build outputs are hashed and rechecked at review. Before `develop` can queue package work, `project verify` must have produced passing evidence for that contract and application snapshot. Where approved, the package planner selects reviewed skills and may use one read-only specialist. The writer and repair gates keep the existing ownership and budget controls.
+
+For a static export, define the browser route, two viewports and interaction assertions in a reviewed `blitz.browser.json`. Use `approve-browser` at onboarding to authorize the host-side Edge gate for that trusted project. A regular `approve` leaves the browser gate held. The existing Job Object supervisor runs the fixed verifier and serves hash-verified export files on an ephemeral loopback port. Edge uses its normal renderer protections, a disposable profile, a loopback-only HTTP proxy, and a request policy limited to the export origin. Codex, builds and project commands stay under MXC. This gate is for trusted static application output and provides browser-level controls without whole-process isolation. React/Vite and Next.js static exports passed non-model acceptance. Server-rendered runtime verification remains unsupported. See the [package preflight evidence](docs/project-status-report.md#package-project-preflight).
 
 To consider a skill from GitHub, review a pinned local checkout and run `node src/cli.ts skill import <checkout> <project-root>`. The prompt displays its HTTPS origin, commit, hash, and Markdown. Approval imports only the selected `SKILL.md` and records provenance. The onboarding prompt separately selects which skills to bind to the project.
 

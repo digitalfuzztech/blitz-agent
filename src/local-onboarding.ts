@@ -6,9 +6,11 @@ import {assert,canonical} from './contract.ts'
 import {disposableRoot} from './controlled-policy.ts'
 import {artifactBytes,digest,PINNED_CLI,PINNED_VERSION,verifyPinnedFiles} from './execution-adapter.ts'
 import {localOperation,reviewedNode} from './local-development.ts'
+import {copyPackages,inspectPackages,packageRoot,packageTool,validatePackageBrowser} from './package-development.ts'
+import {provisionNpm,reviewNpmLock,type ProvisionMode} from './package-provisioning.ts'
 
 const excluded = /^(?:\.(?!agents$).+|node_modules|dist|build|coverage|auth\.json|credentials.*|factory\.project\.json|schema\.json|protected\.txt)$/i
-const extensions = /\.(?:[cm]?[jt]sx?|json|css|html|md|txt|svg|png|gif|jpeg|jpg|lock|yaml|yml)$/i
+const extensions = /\.(?:[cm]?[jt]sx?|json|css|html|md|txt|svg|png|gif|jpeg|jpg|webp|ico|woff2?|lockb?|yaml|yml)$/i
 const git = () => path.join(process.env.ProgramFiles??'C:\\Program Files','Git','cmd','git.exe')
 export function runLocalGit(cwd:string,args:string[]) {
   const result=spawnSync(git(),['--no-optional-locks','-c','core.hooksPath=NUL','-c','core.fsmonitor=false',
@@ -45,16 +47,29 @@ export function inspectLocalProject(input:string) {
   walk(root,'')
   const listed=new Set(files.map(entry=>entry.path))
   const metadata=listed.has('package.json') ? JSON.parse(artifactBytes(root,'package.json').toString('utf8')) : {}
-  const packages=Object.keys({...metadata.dependencies,...metadata.devDependencies})
+  const packages=Object.keys({...metadata.dependencies,...metadata.devDependencies,...metadata.optionalDependencies})
+  const packageProject=packages.length?inspectPackages(root,metadata,listed):undefined
+  const packageBrowser=packageProject?.browser && listed.has('blitz.browser.json')?
+    validatePackageBrowser(JSON.parse(artifactBytes(root,'blitz.browser.json').toString('utf8'))):undefined
+  let provisioning:{lockHash:string;packages:number}|undefined
+  let provisioningBlocker:string|undefined
+  if(packageProject?.manager==='npm' && listed.has('package-lock.json') && !listed.has('npm-shrinkwrap.json')) {
+    try {provisioning=reviewNpmLock(artifactBytes(root,'package.json'),artifactBytes(root,'package-lock.json'))}
+    catch (error) {provisioningBlocker=(error as Error).message}
+  }
   const stack=[
     ...([...listed].some(file=>/\.[cm]?tsx?$/.test(file)) || packages.includes('typescript')?['TypeScript']:[]),
     ...(packages.includes('react')?['React']:[]),...(packages.includes('vite')?['Vite']:[]),
+    ...(packages.includes('next')?['Next.js']:[]),
+    ...(packages.some(name=>name.startsWith('@tanstack/'))?['TanStack']:[]),
     ...([...listed].some(file=>/\.[cm]?js$/.test(file))?['JavaScript','Node.js']:[])
   ]
   const instructions=['AGENTS.md','README.md'].filter(file=>listed.has(file))
-  const writeDirectories=['src','lib','app'].filter(dir=>[...listed].some(file=>file.startsWith(dir+'/')) &&
-    ![...listed].some(file=>file.startsWith(dir+'/') && /(?:^|\/)(?:[^/]*\.(?:test|spec)\.[cm]?js|__tests__|AGENTS\.md)(?:\/|$)/i.test(file)))
-  const commands:{id:string;args:string[];seconds:number}[]=[]
+  const reviewed=files.filter(entry=>/^(?:tests?|checks|scripts|e2e)\//i.test(entry.path) ||
+    /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|(?:pnpm|yarn)[.-]lock(?:\.yaml)?|bun\.lockb?|[^/]+\.config\.[^/]+|tsconfig[^/]*\.json|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|AGENTS\.md)$/i.test(entry.path))
+  const writeDirectories=['src','lib','app','pages','components'].filter(dir=>[...listed].some(file=>file.startsWith(dir+'/')) &&
+    !reviewed.some(file=>file.path.startsWith(dir+'/')))
+  let commands:{id:string;args:string[];seconds:number;executable?:string}[]=[]
   const entry=[...listed].find(file=>writeDirectories.some(dir=>file.startsWith(dir+'/')) && /\.[cm]?js$/i.test(file))
   if(entry) commands.push({id:'syntax',args:['--check',entry],seconds:15})
   const tests=[...listed].filter(file=>/^(?:tests?|checks)\/.+\.[cm]?js$/i.test(file) &&
@@ -62,22 +77,30 @@ export function inspectLocalProject(input:string) {
   for (const [index,file] of tests.slice(0,5).entries()) commands.push({id:'test-'+(index+1),args:['--test','--test-reporter=tap',file],seconds:45})
   const build=typeof metadata.scripts?.build==='string' && /^node (scripts\/[a-zA-Z0-9_.-]+\.[cm]?js)$/.exec(metadata.scripts.build)?.[1]
   if(build && listed.has(build)) commands.push({id:'build',args:[build],seconds:60})
-  const reviewed=files.filter(entry=>/^(?:tests?|checks|scripts)\//i.test(entry.path))
+  if(packageProject) commands=[...packageProject.commands,...commands.filter(command=>command.id.startsWith('test-') &&
+    !packageProject.commands.some(item=>item.id==='test'))]
+  if(packageBrowser) commands.push({id:'browser',args:[],seconds:60,executable:'reviewed-package-browser'})
   const skills=files.filter(entry=>/^\.agents\/skills\/[a-z0-9-]+\/SKILL\.md$/.test(entry.path))
   const blockers=[
     ...(!writeDirectories.length?['No isolated application directory. Use an existing src, lib or app directory with tests outside it.']:[]),
-    ...(!tests.length?['No reviewed Node test entry was found under test, tests or checks.']:[]),
-    ...(tests.length>5?['Choose a reviewed Node test entry aggregating the current test suite.']:[]),
-    ...(packages.length || stack.includes('TypeScript')?['The disposable runner currently supports dependency-free Node.js projects.']:[]),
-    ...(metadata.scripts?.build && (!build || !listed.has(build))?['Build requires a reviewed direct scripts/*.js Node entry. Shell and package lifecycle scripts are unavailable.']:[]),
-    ...([...listed].some(file=>/\.html$/.test(file))?['An ordinary application browser binding is required for this project.']:[])
+    ...(!packageProject && !tests.length?['No reviewed Node test entry was found under test, tests or checks.']:[]),
+    ...(tests.length>5 || commands.length>8?['Choose a bounded set of reviewed gates.']:[]),
+    ...(!packageProject && stack.includes('TypeScript')?['TypeScript requires a reviewed local compiler binding.']:[]),
+    ...(!packageProject && metadata.scripts?.build && (!build || !listed.has(build))?['Build requires a reviewed direct scripts/*.js Node entry. Shell and package lifecycle scripts are unavailable.']:[]),
+    ...(!packageProject && [...listed].some(file=>/\.html$/.test(file))?['An ordinary application browser binding is required for this project.']:[]),
+    ...(packageProject?.blockers??[]), ...(!commands.length?['No reviewed verification command is available.']:[]),
+    ...(packageBrowser && !packageProject?.commands.some(item=>item.id==='build')?['The browser gate needs a reviewed application build.']:[])
   ]
-  return {root,stack,instructions,files,skipped,writeDirectories,commands,reviewed,skills,blockers}
+  return {root,stack,instructions,files,skipped,writeDirectories,commands,reviewed,skills,blockers,packageProject,
+    provisioning,provisioningBlocker,packageBrowser}
 }
 
 export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProject>, seconds:number, repairs:number,
-  specialist:boolean, skills:string[]) {
+  specialist:boolean, skills:string[], install?:ProvisionMode, hostBrowserApproved=false) {
   assert(process.platform==='win32' && !proposal.blockers.length,'LOCAL_SCOPE',proposal.blockers.join('\n'))
+  assert(install ? proposal.provisioning && proposal.packageProject?.manager==='npm' :
+    !proposal.packageProject || proposal.packageProject.installed && !proposal.packageProject.missingTools.length,
+  'PACKAGE_APPROVAL', 'Reuse a complete local installation or explicitly approve eligible locked npm provisioning.')
   assert(Number.isSafeInteger(seconds) && seconds >= proposal.commands.reduce((sum,item)=>sum+item.seconds,0)+120 &&
     seconds<=3600 && [0,1].includes(repairs),'EXECUTION_BUDGET','Choose a sufficient 1-hour maximum budget and zero or one repair.')
   verifyPinnedFiles()
@@ -116,21 +139,47 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
     required:['status'],additionalProperties:false})
   const entries=selected.map(({path:file,hash})=>({id:file.split('/')[2],file,sha256:hash,revision:hash,
     scope:'project',status:'approved',provenance:'reviewed-local-project',compatibility: 'codex-0.180.0',
-    gate:proposal.commands.find(item=>item.id.startsWith('test'))!.id,dependencies:[],permissions:[]}))
+    gate:(proposal.commands.find(item=>item.id.startsWith('test'))??proposal.commands[0]).id,dependencies:[],permissions:[]}))
+  let packageProject=proposal.packageProject
+  let dependencySource=proposal.root
+  if(install) {
+    dependencySource=path.join(base,'dependency-install')
+    const observation=provisionNpm(source,dependencySource,install)
+    write(records,'provisioning.json',JSON.stringify(observation,null,2)+'\n')
+    const manifest=JSON.parse(artifactBytes(source,'package.json').toString('utf8'))
+    const copied=inspectPackages(dependencySource,manifest,new Set(proposal.files.map(item=>item.path)))
+    assert(!copied.blockers.length && !copied.missingTools.length && copied.installed &&
+      JSON.stringify(copied.commands)===JSON.stringify(packageProject?.commands),
+    'PACKAGE_BINDING','The Windows install did not produce the approved package tool bindings.')
+    packageProject=copied
+  }
+  const verification={version:3,write_directories:proposal.writeDirectories,
+    reviewed_files:proposal.reviewed.map(item=>({path:item.path,sha256:item.hash})),review:true,
+    ...(packageProject?{package_entries:packageProject.entries,browser_required:packageProject.browser,
+      ...(proposal.packageBrowser?{package_browser:proposal.packageBrowser,
+        ...(hostBrowserApproved?{package_browser_host:true}:{})}:{})}: {})}
+  if(packageProject) {
+    const storage=packageRoot(artifacts)
+    mkdirSync(storage)
+    const deps=path.join(storage,'node_modules')
+    copyPackages(dependencySource,deps)
+    for (const command of packageProject.commands) packageTool({verification},command,deps)
+  }
   json('factory.project.json',{
     schema_version:1,contract_revision:'trusted-local-v1',
     project:{id,name:path.basename(proposal.root),root:source,repository:{vcs:'git',remote_identity:null,base_ref:null}},
     purpose:{type:'approved-local-development',objectives:['Deliver operator-approved changes'],deliverables:['Application changes and tested artifacts'],exclusions:['Publishing, installs, and original checkout edits']},
     stack:{status:'existing',components:proposal.stack.map(name=>({name,version_constraint:null,role:'Approved local tooling'})),prerequisites:[]},
     instructions:{project_files:['AGENTS.md',...proposal.instructions.filter(file=>file!=='AGENTS.md')],architecture_files:[],factory_policy_ref:'AGENTS.md',factory_policy_revision:'trusted-local-v1'},
-    capabilities:[],expertise:{skills:entries.map(entry=>({id:entry.id,scope:'project',revision:entry.revision,catalogue_ref:'factory:'+entry.id,required:true})),
+    capabilities:[],expertise:{skills:entries.map(entry=>({id:entry.id,scope:'project',revision:entry.revision,catalogue_ref:'factory:'+entry.id,required:!packageProject})),
       delegation:{mode:specialist?'conditional':'disabled',max_concurrent_agents:specialist?2:1,selection_criteria:[]}},
     skill_catalogue:entries,
     tools:[{id:'codex',kind:'codex-cli',executable_or_integration_ref:PINNED_CLI,version:PINNED_VERSION,status:'verified',permitted_operations:[localOperation]}],
-    commands:proposal.commands.map(item=>({id:item.id,executable:reviewedNode,args:item.args,cwd:'.',timeout_seconds:item.seconds,environment_refs:[]})),
+    commands:proposal.commands.map(item=>({id:item.id,executable:item.executable??reviewedNode,args:item.args,cwd:'.',timeout_seconds:item.seconds,environment_refs:[]})),
     quality:{gates:proposal.commands.map(item=>({id:item.id,required:true,command_ref:item.id,procedure_ref:null,
       pass_criteria:'Approved command exits zero',evidence_required:['gate.json']})),
-      browser_matrix:[],visual_baseline_ref:null,baseline_approver:null},
+      browser_matrix:proposal.packageBrowser?.viewports.map(viewport=>({engine:'chromium',channel_policy:'pinned-edge',
+        viewport,scenarios:['reviewed-package-interactions']}))??[],visual_baseline_ref:null,baseline_approver:null},
     security:{read_roots:[source,work],write_roots:[parent,records,artifacts],network_policy:{default:'deny',
       loopback:{bind:'127.0.0.1',ports:[]},remote:[],model_provider:'https://chatgpt.com'},secret_refs:[],
       data_classification:'trusted-local',sandbox_requirement:'workspace-write',allowed_operations:[localOperation],approval_required_for:[]},
@@ -142,7 +191,7 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
     execution:{tool_id:'codex',cwd:work,sandbox:'workspace-write',approval:'never',timeout_seconds:seconds,
       schema_file:'schema.json',result_gate:proposal.commands[0].id},
     controlled_native:{version:1,writes:[],checks:[]},
-    verification:{version:3,write_directories:proposal.writeDirectories,reviewed_files:proposal.reviewed.map(item=>({path:item.path,sha256:item.hash})),review:true}
+    verification
   })
   runLocalGit(source,['init'])
   runLocalGit(source,['add','--all'])

@@ -34,7 +34,10 @@ export function qualityEvidence(capture: Capture, trusted: boolean, directory: s
   try {
     const record = JSON.parse(capture.stdout.toString('utf8'))
     if (record.status === 'BLOCKED' && capture.receipt.exitCode === 2) {
-      return { ...base, status: 'BLOCKED', category: 'environment', reason: 'verifier-environment' }
+      const detail = config?.package_browser && ['browser-start','browser-endpoint','browser-command','browser-timeout',
+        'browser-navigation','browser-render','browser-loopback-denied','browser-assets','browser-unavailable'].includes(record.detail)?
+        record.detail:undefined
+      return { ...base, status: 'BLOCKED', category: 'environment', reason: 'verifier-environment', ...(detail?{diagnostic:detail}:{}) }
     }
     if (capture.receipt.exitCode !== 0 || !['PASS', 'FAIL'].includes(record.status) ||
       (record.status === 'PASS') !== (record.reason === 'verified') ||
@@ -56,15 +59,15 @@ export function qualityEvidence(capture: Capture, trusted: boolean, directory: s
       const screenshots = viewports.map(({ width, height }, index) => {
         const check = record.checks[index]
         const file = `viewport-${index + 1}.png`
-        const bytes = artifactBytes(directory, file)
+        const bytes = artifactBytes(config?.package_browser?path.join(directory,'gate-output'):directory, file)
         if (check.width !== width || check.height !== height || check.screenshot !== file ||
           bytes.length < 64 || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
           bytes.toString('ascii', 12, 16) !== 'IHDR' || bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height ||
           ['content', 'interaction', 'accessible', 'layout'].some(key => typeof check[key] !== 'boolean')) throw new Error()
         const { content, interaction, accessible, layout } = check
         let assertions: {op:string;target:string;passed:boolean}[] | undefined
-        if (config?.version === 2) {
-          const expected = config.checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
+        if (config?.version === 2 || config?.package_browser) {
+          const expected = (config.package_browser??config).checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
           if (!Array.isArray(check.assertions) || check.assertions.length !== expected.length ||
             !check.assertions.every((entry: any, i: number)=>entry.op===expected[i].op && entry.target===expected[i].target &&
               typeof entry.passed==='boolean') || interaction !== check.assertions.every((entry: any)=>entry.passed)) throw new Error()

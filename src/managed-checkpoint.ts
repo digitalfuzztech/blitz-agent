@@ -12,6 +12,7 @@ import { checkSchema } from './schema.ts'
 import { verifyEffects } from './workspace-effects.ts'
 import { normalizeDevelopmentPlan } from './development-plan.ts'
 import { directoryEffects } from './local-development.ts'
+import { packageBuildEvidence,packageRoot } from './package-development.ts'
 
 export type ManagedIdentity = { projectId: string; runId: string; executionId: string; revision: number }
 export type WriterCheckpoint = {
@@ -143,6 +144,11 @@ export function durableQuality(task: { id: string; projectId: string }, executio
     if (gate.kind==='node') assert(Array.isArray(result.artifacts) && result.artifacts.every(({file,sha256})=>
       digest(artifactBytes(path.join(directory,'gate-output'),file))===sha256),
     'QUALITY_CHECKPOINT','A retained Node gate artifact changed.')
+    if (result.artifacts?.some(({file})=>file==='package-build.json')) {
+      const stage=path.join(packageRoot(contract.reporting.artifact_root),phase.id)
+      assert(same(JSON.parse(artifactBytes(path.join(directory,'gate-output'),'package-build.json').toString('utf8')),
+        packageBuildEvidence(stage)), 'QUALITY_CHECKPOINT','A retained package build output changed.')
+    }
     if (gate.kind === 'build' && result.status === 'PASS') {
       const {file,html} = qualityBuild(contract.verification,JSON.parse(input.toString('utf8')))
       const bytes = artifactBytes(directory, file)
@@ -157,14 +163,14 @@ export function durableQuality(task: { id: string; projectId: string }, executio
       for (const [index, view] of views.entries()) {
         const shot = shots[index]
         const file = `viewport-${index + 1}.png`
-        const png = artifactBytes(directory, file)
+        const png = artifactBytes(contract.verification.package_browser?path.join(directory,'gate-output'):directory, file)
         assert(shot.file === file && shot.width === view.width && shot.height === view.height &&
           shot.content && shot.interaction && shot.accessible && shot.layout && digest(png) === shot.sha256 &&
           png.length >= 24 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
           png.readUInt32BE(16) === view.width && png.readUInt32BE(20) === view.height,
         'QUALITY_CHECKPOINT', 'The retained browser evidence changed.')
-        if (contract.verification.version === 2) {
-          const expected = contract.verification.checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
+        if (contract.verification.version === 2 || contract.verification.package_browser) {
+          const expected = (contract.verification.package_browser??contract.verification).checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
             .map(({op,target}: any)=>({op,target,passed:true}))
           assert(same(shot.assertions,expected),'QUALITY_CHECKPOINT','The retained interaction checks changed.')
         }

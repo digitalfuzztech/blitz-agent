@@ -109,7 +109,15 @@ export const contractSchema = {
     }), object({
       version: {const:3}, write_directories: strings,
       reviewed_files: array(object({path:string,sha256:string})), review: bool
-    })] },
+    }), { ...object({
+      version: {const:3}, write_directories: strings,
+      reviewed_files: array(object({path:string,sha256:string})), review: bool,
+      package_entries: array(object({path:string,sha256:string})), browser_required: bool, package_browser_host: {const:true},
+      package_browser: object({output:choice('dist','build','out'),route:string,
+        viewports:array(object({width:positive,height:positive})),
+        checks:array(object({op:choice('click','tab','space','focus','visible','count','text'),target:string,
+          expected:nullable({anyOf:[string,integer(0,1000),bool]})}))})
+    }), required:['version','write_directories','reviewed_files','review','package_entries','browser_required'] }] },
     skill_catalogue: array(object({
       id: string, scope: choice('project', 'shared'), revision: string, file: string,
       status: choice('candidate', 'reviewed', 'approved', 'revoked', 'deprecated'),

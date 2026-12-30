@@ -1,0 +1,87 @@
+{
+  "durationMs": 2782,
+  "receipt": {
+    "executionId": "1091f620-05fb-44cc-86a7-f7e77c3f5864",
+    "pid": 39264,
+    "created": "134431317698270103",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "browser": {
+    "product": "Edg/159.0.4402.78",
+    "consoleErrors": 0,
+    "screenshots": [
+      {
+        "file": "viewport-1.png",
+        "sha256": "b4a453da3b8ab7d4f7882ed6deea360f143a9092c59ff9b853ca6ae131264b7e",
+        "width": 1440,
+        "height": 900,
+        "content": true,
+        "interaction": true,
+        "accessible": true,
+        "layout": true,
+        "assertions": [
+          {
+            "op": "text",
+            "target": "h1",
+            "passed": true
+          },
+          {
+            "op": "click",
+            "target": "#show",
+            "passed": true
+          },
+          {
+            "op": "text",
+            "target": "#count",
+            "passed": true
+          }
+        ]
+      },
+      {
+        "file": "viewport-2.png",
+        "sha256": "d9e5638603b2cbfa045a90e9e856596ae625e07b0e955be098a897c6303a4905",
+        "width": 390,
+        "height": 844,
+        "content": true,
+        "interaction": true,
+        "accessible": true,
+        "layout": true,
+        "assertions": [
+          {
+            "op": "text",
+            "target": "h1",
+            "passed": true
+          },
+          {
+            "op": "click",
+            "target": "#show",
+            "passed": true
+          },
+          {
+            "op": "text",
+            "target": "#count",
+            "passed": true
+          }
+        ]
+      }
+    ]
+  },
+  "gate": "browser",
+  "kind": "browser",
+  "required": true,
+  "projectId": "native-local-10fabaf2",
+  "taskId": "web-react-vite-live-preflight",
+  "executionId": "66144349-d40d-44b5-9a25-65ca95f47d03",
+  "contractHash": "88fcd743bb7619aa06bdc07fb13df9bd7c5cc01ba84718cc2105930b24f09e4b",
+  "artifact": "66144349-d40d-44b5-9a25-65ca95f47d03/1091f620-05fb-44cc-86a7-f7e77c3f5864/gate.json",
+  "snapshotHash": "cb351f3737c02e539fce70a5f1659a7a98ce9e7f3bf298af818ee85954c97bc2"
+}

@@ -1,0 +1,46 @@
+{
+  "original": "C:\\Users\\Aashish Risal\\AppData\\Local\\Temp\\blitz-local-LW3vct\\package-project",
+  "files": [
+    {
+      "path": "blitz.browser.json",
+      "hash": "d626efabbc67a278de4dc07ab9775271f9b3ae3c0c3e170c0b3fcc62fad82f05"
+    },
+    {
+      "path": "eslint.config.mjs",
+      "hash": "216c7b457980f3db702fa10a7d918575590911cd949b58e7353666bda131c554"
+    },
+    {
+      "path": "index.html",
+      "hash": "0073b97f17bbd516b07555278c0fa84b5e2e95f60331e4d9a7e6d1e91cd39e34"
+    },
+    {
+      "path": "package-lock.json",
+      "hash": "8a80a3d76f00f96feeee524215ff4e2653e369fb1c200814b57985113665e644"
+    },
+    {
+      "path": "package.json",
+      "hash": "9503667044a5fb4f41a164a3e06df7461c199d9e74f4dfcefd2de49e72de29a4"
+    },
+    {
+      "path": "src/inventory.ts",
+      "hash": "809d21a31b467f88a1fac44170fb00c9122bb701cda5f291a344907fa2ee4b55"
+    },
+    {
+      "path": "src/main.jsx",
+      "hash": "32970e4dbf1aaf8cc14017e927f2fe948315e07ca263839edb873b7eebb2f8ce"
+    },
+    {
+      "path": "test/inventory.test.js",
+      "hash": "1d38342cfb07ed9682dd1291107a4a41ea08c2ce8321a4bfacedc9210ec71b54"
+    },
+    {
+      "path": "tsconfig.json",
+      "hash": "9c79bb91d9953758f5e8243c1841d6927258bacd23ee11f44015275794487d82"
+    },
+    {
+      "path": "vite.config.mjs",
+      "hash": "0e32af4dc187d6344058a47379637b8cb9a0445d6d76559c3cbd2e36edb2dbb4"
+    }
+  ],
+  "approvedAt": "2026-12-30T19:15:49.348Z"
+}

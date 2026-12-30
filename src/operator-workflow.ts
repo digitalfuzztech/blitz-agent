@@ -9,6 +9,7 @@ import {queueReport,runScheduler} from './scheduler.ts'
 import type {FactoryStore} from './store.ts'
 import {summarizeTask,taskStatus} from './execute.ts'
 import {inspectGitHubSkill,importGitHubSkill} from './local-skill-import.ts'
+import type {ProvisionMode} from './package-provisioning.ts'
 
 function terminal() {
   assert(stdin.isTTY && stdout.isTTY,'OPERATOR_TERMINAL','Open the guided command in the PhpStorm terminal.')
@@ -33,6 +34,10 @@ export async function onboard(store:FactoryStore, root:string, fresh=false) {
     const proposal=inspectLocalProject(root)
     stdout.write(JSON.stringify({origin:proposal.root,stack:proposal.stack,instructions:proposal.instructions,
       copy:proposal.files.map(file=>file.path),skipped:proposal.skipped,approvedWriteDirectories:proposal.writeDirectories,
+      packageManager:proposal.packageProject?.manager, packageScripts:proposal.packageProject?.scripts,
+      dependencies:proposal.packageProject?.declared, browserRequired:proposal.packageProject?.browser,
+      packageWarnings:proposal.packageProject?.warnings, missingPackageTools:proposal.packageProject?.missingTools,
+      lockedNpm:proposal.provisioning, provisioningBlocker:proposal.provisioningBlocker,
       reviewedCommands:proposal.commands,reviewedSkillCandidates:proposal.skills,blockers:proposal.blockers},null,2)+'\n')
     assert(!proposal.blockers.length,'LOCAL_SCOPE',proposal.blockers.join('\n'))
     const seconds=Number((await io.question('Overall active budget in minutes [15]: '))||'15')*60
@@ -40,11 +45,22 @@ export async function onboard(store:FactoryStore, root:string, fresh=false) {
     const skillInput=proposal.skills.length ? (await io.question('Reviewed skill paths to include, comma separated [none]: ')).trim():''
     const skills=skillInput ? skillInput.split(',').map(file=>file.trim()) : []
     const specialist=(await io.question('Allow a separate read-only specialist phase if a task requests it? [no]: '))==='yes'
+    let install:ProvisionMode|undefined
+    if(proposal.provisioning) {
+      const mode=await io.question('Dependencies: reuse existing [default], or type registry for locked npm ci from registry.npmjs.org with scripts disabled: ')
+      assert(!mode || mode==='reuse' || mode==='registry','PACKAGE_APPROVAL','Select reuse or registry.')
+      if(mode==='registry') install=mode
+    }
     stdout.write(JSON.stringify({budgetSeconds:seconds,repairs,skills,specialist,network:'Native commands offline',
+      ...(install?{provisioning:{registry:'https://registry.npmjs.org',...proposal.provisioning,scripts:false}}:{}),
+      ...(proposal.packageBrowser?{browserBoundary:'Host Edge renders verified static assets under a Job Object outside MXC. The reviewed server and request policy are loopback-only. Use only with trusted application code.'}:{}),
       delivery:'Separate Git worktree with explicit final review'},null,2)+'\n')
-    assert((await io.question('Approve the listed files, checks, skills and budgets? Type approve: '))==='approve',
-      'APPROVAL_REQUIRED','Project onboarding was not approved.')
-    const allocation=prepareLocalProject(proposal,seconds,repairs,specialist,skills)
+    const approval=await io.question(proposal.packageBrowser?
+      'Type approve-browser to approve onboarding and the reviewed host browser boundary, or approve to onboard with that gate held: ':
+      'Approve the listed files, checks, skills and budgets? Type approve: ')
+    const hostBrowser=!!proposal.packageBrowser && approval==='approve-browser'
+    assert(approval==='approve'||hostBrowser,'APPROVAL_REQUIRED','Project onboarding was not approved.')
+    const allocation=prepareLocalProject(proposal,seconds,repairs,specialist,skills,install,hostBrowser)
     const project=store.register(allocation.source,allocation.id)
     assert(project.validation.status==='valid','CONTRACT_NOT_READY','The generated project did not pass registration checks.')
     return {...allocation,contractHash:project.validation.hash}
@@ -63,9 +79,10 @@ export async function develop(store:FactoryStore, projectInput?:string, requestI
       'LOCAL_SCOPE','Onboard an approved local project before using this entry point.')
     const request=verificationOnly?'Run approved non-model verification only.':requestInput || await io.question('Development requirement: ')
     const authHome=process.env.BLITZ_AUTH_HOME || (await io.question('Dedicated temporary Codex home: ')).trim()
-    const requireSpecialist=!verificationOnly && contract.expertise.delegation.mode==='conditional' &&
+    const requireSpecialist=!verificationOnly && !contract.verification.package_entries && contract.expertise.delegation.mode==='conditional' &&
       (await io.question('Request a separate read-only specialist phase for this task? [no]: '))==='yes'
     stdout.write(JSON.stringify({project:projectId,workspace:contract.execution.cwd,request,requireSpecialist,verificationOnly,
+      delegation:contract.expertise.delegation.mode,
       writeDirectories:contract.verification.write_directories,commands:contract.commands,
       budgets:contract.limits,contractHash:project.validation.hash,monetaryUsage:'unavailable'},null,2)+'\n')
     const choice=await io.question('Type run to approve and dispatch, or enqueue to approve and queue: ')
