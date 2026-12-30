@@ -27,6 +27,8 @@ const choice = (...values: string[]): Schema => ({ enum: values })
 const nullable = (value: Schema): Schema => ({ anyOf: [value, { type: 'null' }] })
 const object = (properties: Record<string, Schema>): Schema =>
   ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
+const browserChecks = array(object({op:choice('click','tab','space','focus','visible','count','text'),target:string,
+  expected:nullable({anyOf:[string,integer(0,1000),bool]})}))
 const execution = object({
   tool_id: string, cwd: string, sandbox: choice('read-only', 'workspace-write'), approval: choice('never'),
   timeout_seconds: integer(1, 3600), schema_file: string, result_gate: nullable(string)
@@ -113,10 +115,9 @@ export const contractSchema = {
       version: {const:3}, write_directories: strings,
       reviewed_files: array(object({path:string,sha256:string})), review: bool,
       package_entries: array(object({path:string,sha256:string})), browser_required: bool, package_browser_host: {const:true},
-      package_browser: object({output:choice('dist','build','out'),route:string,
+      package_browser: {...object({output:choice('dist','build','out'),route:string,
         viewports:array(object({width:positive,height:positive})),
-        checks:array(object({op:choice('click','tab','space','focus','visible','count','text'),target:string,
-          expected:nullable({anyOf:[string,integer(0,1000),bool]})}))})
+        checks:browserChecks,preflight_checks:browserChecks}),required:['output','route','viewports','checks']}
     }), required:['version','write_directories','reviewed_files','review','package_entries','browser_required'] }] },
     skill_catalogue: array(object({
       id: string, scope: choice('project', 'shared'), revision: string, file: string,

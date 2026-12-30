@@ -21,6 +21,7 @@ Use the same CLI from the PhpStorm terminal. Guided onboarding identifies suppor
 ```powershell
 node src/cli.ts project onboard <path>
 node src/cli.ts project new <new-path>
+node src/cli.ts project new <empty-or-new-path> --react
 node src/cli.ts project verify <project-id>
 node src/cli.ts develop <project-id> "Describe the change and its acceptance criteria"
 node src/cli.ts project status <project-id>

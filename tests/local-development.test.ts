@@ -1,7 +1,7 @@
 import './support/no-codex.mjs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdirSync,mkdtempSync,realpathSync,unlinkSync,rmdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,realpathSync,unlinkSync,rmdirSync,rmSync,writeFileSync,readFileSync,readdirSync,symlinkSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {directoryEffects,localCommand,usesLocalPlanning} from '../src/local-development.ts'
@@ -11,11 +11,64 @@ import {discoverGitHubSkills,inspectGitHubSkill,importGitHubSkill} from '../src/
 import {FactoryStore} from '../src/store.ts'
 import {FactoryError} from '../src/contract.ts'
 import {enqueueWithPackagePreflight} from '../src/operator-workflow.ts'
-import {copyPackages,packageInvocation,packageTool,stagePackage} from '../src/package-development.ts'
+import {copyPackages,packageBrowserFor,packageInvocation,packageTool,stagePackage} from '../src/package-development.ts'
+import {createNodeStarter,reactStarter,starterTarget} from '../src/project-starter.ts'
 import {digest} from '../src/execution-adapter.ts'
 import {reviewNpmLock} from '../src/package-provisioning.ts'
 import {serveBrowserAssets} from '../src/package-browser-worker.ts'
 import {request} from 'node:http'
+
+test('project new accepts empty or missing directories and never overlays existing or redirected files',()=>{
+  const base=mkdtempSync(path.join(realpathSync.native(tmpdir()),'blitz-starter-'))
+  try {
+    const existing=path.join(base,'existing')
+    const missing=path.join(base,'nested','new-node')
+    const dirty=path.join(base,'dirty')
+    const alias=path.join(base,'alias')
+    mkdirSync(existing)
+    mkdirSync(dirty)
+    writeFileSync(path.join(dirty,'.keep'),'user file')
+    assert.throws(()=>createNodeStarter(dirty,[]),{code:'STARTER_TARGET'})
+    assert.equal(readFileSync(path.join(dirty,'.keep'),'utf8'),'user file')
+    assert.throws(()=>starterTarget(existing,[base]),{code:'STARTER_TARGET'})
+    if(process.platform==='win32') {
+      symlinkSync(existing,alias,'junction')
+      assert.throws(()=>starterTarget(path.join(alias,'redirected'),[]),{code:'STARTER_TARGET'})
+      assert.deepEqual(readdirSync(existing),[])
+    }
+    createNodeStarter(missing,[])
+    assert.deepEqual(inspectLocalProject(missing).commands.map(gate=>gate.id),['syntax','test-1'])
+    assert.throws(()=>createNodeStarter(missing,[]),{code:'STARTER_TARGET'})
+  } finally {rmSync(base,{recursive:true,force:true})}
+})
+
+test('React starter pins public npm, builds typed source and separates reviewed preflight from delivery assertions',()=>{
+  const base=mkdtempSync(path.join(realpathSync.native(tmpdir()),'blitz-react-new-'))
+  try {
+    const checks=[
+      {op:'visible',target:'main',expected:true},
+      {op:'click',target:'#open-stock',expected:null},
+      {op:'text',target:'#stock',expected:'In stock'}]
+    assert.throws(()=>reactStarter([{...checks[0],target:'body > main'},...checks.slice(1)]),{code:'BROWSER_BINDING'})
+    assert.deepEqual(readdirSync(base),[])
+    const starter=reactStarter(checks)
+    const proposal=starter.create(base,[])
+    assert.deepEqual(proposal.blockers,[])
+    assert.ok(proposal.provisioning && proposal.provisioning.packages>0)
+    assert.deepEqual(proposal.writeDirectories,['src'])
+    assert.deepEqual(proposal.commands.map(gate=>gate.id),['typecheck','build','browser'])
+    for(const name of ['blitz.browser.json','index.html','package-lock.json','AGENTS.md'])
+      assert.ok(proposal.reviewed.some(entry=>entry.path===name))
+    assert.deepEqual(proposal.skills.map(skill=>skill.path),['.agents/skills/responsive-interface/SKILL.md'])
+    const config=proposal.packageBrowser!
+    const original={'src/main.tsx':'starter','.git/index':'metadata','/':'original'}
+    const work={'src/main.tsx':'starter','.git':'worktree','/':'workspace'}
+    assert.deepEqual(config.checks,checks)
+    assert.deepEqual(packageBrowserFor(config,false,work,original).checks,checks)
+    assert.deepEqual(packageBrowserFor(config,true,work,original).checks,config.preflight_checks)
+    assert.deepEqual(packageBrowserFor(config,true,{...work,'src/main.tsx':'updated'},original).checks,checks)
+  } finally {rmSync(base,{recursive:true,force:true})}
+})
 
 test('local directory effects allow application adds, edits and deletions while protecting metadata',()=>{
   const result=directoryEffects({'src/':'dir','src/old.js':'gone','src/main.js':'before','test/test.js':'wanted'},

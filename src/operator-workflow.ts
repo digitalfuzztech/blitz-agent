@@ -2,8 +2,7 @@ import {createInterface} from 'node:readline/promises'
 import {stdin,stdout} from 'node:process'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
-import {mkdirSync,writeFileSync} from 'node:fs'
-import {assert,canonical,contains,FactoryError} from './contract.ts'
+import {assert,canonical,contains,FactoryError,overlaps} from './contract.ts'
 import {inspectLocalProject,prepareLocalProject} from './local-onboarding.ts'
 import {queueReport,runScheduler} from './scheduler.ts'
 import type {FactoryStore} from './store.ts'
@@ -12,6 +11,11 @@ import {inspectGitHubSkill,importGitHubSkill} from './local-skill-import.ts'
 import {controllerDb,disposableRoot} from './controlled-policy.ts'
 import {deliveryReport} from './delivery.ts'
 import type {ProvisionMode} from './package-provisioning.ts'
+import {createNodeStarter,reactStarter,starterTarget} from './project-starter.ts'
+import {isolatedHome} from './execution-adapter.ts'
+import type {BrowserChecks} from './package-development.ts'
+
+type DevelopmentSelection={id:string;choice:string;options:Parameters<FactoryStore['enqueueTask']>[1];projectId:string}
 
 function terminal() {
   assert(stdin.isTTY && stdout.isTTY,'OPERATOR_TERMINAL','Open the guided command in the PhpStorm terminal.')
@@ -36,16 +40,11 @@ export async function onboard(store:FactoryStore, root:string, fresh=false) {
   const io=terminal()
   try {
     if(fresh) {
-      const folder=path.resolve(root)
+      const occupied=store.listProjects().map(project=>project.root)
+      const folder=starterTarget(root,occupied)
       const answer=await io.question(`Create a dependency-free Node.js starter at ${folder}? Type create: `)
       assert(answer==='create','APPROVAL_REQUIRED','Starter creation was not approved.')
-      mkdirSync(folder)
-      mkdirSync(path.join(folder,'src'))
-      mkdirSync(path.join(folder,'test'))
-      writeFileSync(path.join(folder,'package.json'),'{"private":true,"type":"module"}\n',{flag:'wx'})
-      writeFileSync(path.join(folder,'src','index.js'),'export const ready = () => true\n',{flag:'wx'})
-      writeFileSync(path.join(folder,'test','smoke.test.js'),
-        "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { ready } from '../src/index.js'\ntest('application loads', () => assert.equal(ready(), true))\n",{flag:'wx'})
+      createNodeStarter(folder,occupied)
     }
     const proposal=inspectLocalProject(root)
     stdout.write(JSON.stringify({origin:proposal.root,stack:proposal.stack,instructions:proposal.instructions,
@@ -83,9 +82,70 @@ export async function onboard(store:FactoryStore, root:string, fresh=false) {
   } finally {io.close()}
 }
 
+export async function newReactProject(store:FactoryStore, input:string, requirement?:string) {
+  const occupied=()=>store.listProjects().map(project=>project.root)
+  const target=starterTarget(input,occupied())
+  const io=terminal()
+  let allocation:ReturnType<typeof prepareLocalProject>
+  let contractHash:string
+  let selection:DevelopmentSelection|undefined
+  try {
+    const request=(requirement ?? await io.question('Complete development requirement: ')).trim()
+    assert(request.length>0 && request.length<=6000,'INVALID_INPUT','Provide a development requirement up to 6000 characters.')
+    const control=(await io.question('Final interaction control selector [Enter for starter smoke checks and human review]: ')).trim()
+    let checks:BrowserChecks|undefined
+    if(control) {
+      const result=(await io.question('Final interaction result selector: ')).trim()
+      const expected=(await io.question('Expected visible text after activating the control: ')).trim()
+      checks=[{op:'visible',target:'main',expected:true},{op:'click',target:control,expected:null},
+        {op:'text',target:result,expected}]
+    }
+    const starter=reactStarter(checks)
+    const {reviewed,browser}=starter
+    const seconds=Number((await io.question('Overall active budget in minutes [15]: '))||'15')*60
+    const repairs=Number((await io.question('Eligible automated repairs [1], or 0: '))||'1')
+    assert(Number.isSafeInteger(seconds) && seconds>=reviewed.commands.reduce((sum,gate)=>sum+gate.seconds,0)+120 &&
+      seconds<=3600 && [0,1].includes(repairs),'EXECUTION_BUDGET',
+    'Choose a budget that covers the listed gates and two minutes of execution, up to one hour, and zero or one repair.')
+    const skills=(await io.question('Load the reviewed responsive-interface skill [yes]? Type no to skip: '))==='no' ?
+      [] : reviewed.skills.map(skill=>skill.path)
+    const choice=(await io.question('Choose run, enqueue, verify (no model), or onboard (no task): ')).trim()
+    assert(['run','enqueue','verify','onboard'].includes(choice),'USAGE','Choose run, enqueue, verify or onboard.')
+    const authHome=choice==='onboard'?undefined:isolatedHome(process.env.BLITZ_AUTH_HOME ||
+      (await io.question('Dedicated temporary Codex home: ')).trim())
+    assert(!authHome || process.env.LOCALAPPDATA && path.dirname(authHome)===canonical(path.join(process.env.LOCALAPPDATA,'Temp')) &&
+      !overlaps(authHome,target),'AUTH_ISOLATION','Use the dedicated temporary home outside the project.')
+    stdout.write(JSON.stringify({target,request,action:choice,stack:reviewed.stack,starterFiles:reviewed.files.map(file=>file.path),
+      instructions:reviewed.instructions,writeDirectories:reviewed.writeDirectories,
+      provisioning:{registry:'https://registry.npmjs.org',...reviewed.provisioning,scripts:false},
+      gates:reviewed.commands,browser,acceptance:checks?'Approved interaction checks plus operator delivery review':
+        'Generic browser smoke checks plus operator review of the requirement',
+      hostBrowserBoundary:'Supervised Edge renders verified static build assets through the reviewed loopback server outside MXC.',
+      skills:reviewed.skills.filter(skill=>skills.includes(skill.path)),delegation:'disabled for the starter',
+      budgetSeconds:seconds,repairs,monetaryUsage:'unavailable',delivery:'Separate Git worktree; operator review required'},null,2)+'\n')
+    assert((await io.question('Approve starter files, locked npm install, host browser and this action? Type approve: '))==='approve',
+      'APPROVAL_REQUIRED','No starter creation, dependency install or dispatch was approved.')
+    const proposal=starter.create(target,occupied())
+    allocation=prepareLocalProject(proposal,seconds,repairs,false,skills,'registry',true,true)
+    const project=store.register(allocation.source,allocation.id)
+    assert(project.validation.status==='valid','CONTRACT_NOT_READY','The generated project did not pass registration checks.')
+    contractHash=project.validation.hash!
+    if(authHome) {
+      const id='task-'+randomUUID()
+      selection={id,choice:choice==='verify'?'run':choice,projectId:project.id,options:{
+        id,request:choice==='verify'?'Run approved non-model verification only.':request,authHome,
+        mode:'controlled-native',owner:'operator',approvedContractHash:contractHash,costReviewed:true,
+        ...(choice==='verify'?{verificationOnly:true}:{})}}
+    }
+  } finally {io.close()}
+  const project={...allocation,contractHash}
+  stdout.write(`Registered ${project.id}. Managed worktree: ${project.work}\n`)
+  return selection ? {project,...await dispatchApprovedDevelopment(store,selection,selection.options.verificationOnly===true)} : project
+}
+
 export async function develop(store:FactoryStore, projectInput?:string, requestInput?:string, verificationOnly=false) {
   const io=terminal()
-  let selection: {id:string; choice:string; options:Parameters<FactoryStore['enqueueTask']>[1]; projectId:string}
+  let selection:DevelopmentSelection
   try {
     const projectId=projectInput || (stdout.write(store.listProjects().map(p=>p.id+'\n').join('')),
       (await io.question('Registered project ID: ')).trim())
@@ -110,6 +170,10 @@ export async function develop(store:FactoryStore, projectInput?:string, requestI
       ...(verificationOnly?{verificationOnly:true}:{})}
     selection={id:options.id,choice,options,projectId}
   } finally {io.close()}
+  return dispatchApprovedDevelopment(store,selection,verificationOnly)
+}
+
+async function dispatchApprovedDevelopment(store:FactoryStore,selection:DevelopmentSelection,verificationOnly:boolean) {
   const controller=new AbortController()
   const cancel=()=>controller.abort()
   process.on('SIGINT',cancel)

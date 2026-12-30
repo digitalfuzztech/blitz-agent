@@ -1,28 +1,48 @@
 import {copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs'
 import {constants} from 'node:fs'
 import path from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
 import {assert, canonical} from './contract.ts'
 import {artifactBytes,digest} from './execution-adapter.ts'
+import type {Manifest} from './workspace-effects.ts'
 
 export const reviewedPackage = 'reviewed-package'
 export const packageRoot = (artifactRoot:string) => path.join(path.dirname(path.dirname(artifactRoot)),'package-tools')
-export type PackageBrowser = {output:'dist'|'build'|'out';route:string; checks:{op:string;target:string;expected:unknown}[];
+export type BrowserChecks = {op:string;target:string;expected:unknown}[]
+export type PackageBrowser = {output:'dist'|'build'|'out';route:string; checks:BrowserChecks; preflight_checks?:BrowserChecks;
   viewports:{width:number;height:number}[]}
 
+function validBrowserChecks(checks: BrowserChecks) {
+  return Array.isArray(checks) && checks.length>=3 && checks.length<=40 &&
+    checks.every(step=>step && Object.keys(step).sort().join(',')==='expected,op,target' &&
+      typeof step.target==='string' && /^(?:[#.]?[a-z][a-z0-9_-]*)$/i.test(step.target) &&
+      (step.op==='text'?typeof step.expected==='string' && step.expected.length>0 && step.expected.length<=120:
+        step.op==='visible'?typeof step.expected==='boolean':
+        step.op==='count'?Number.isSafeInteger(step.expected) && Number(step.expected)>=0 && Number(step.expected)<=1000:
+        ['click','tab','space','focus'].includes(step.op) && step.expected===null)) &&
+    checks.some(step=>['click','space'].includes(step.op)) && checks.some(step=>['text','visible','count'].includes(step.op))
+}
+
 export function validatePackageBrowser (value:PackageBrowser) {
-  assert(value && Object.keys(value).sort().join(',')==='checks,output,route,viewports' &&
+  assert(value && ['checks,output,route,viewports','checks,output,preflight_checks,route,viewports'].includes(Object.keys(value).sort().join(',')) &&
     ['dist','build','out'].includes(value.output) && /^\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]*$/i.test(value.route) &&
     Array.isArray(value.viewports) && value.viewports.length===2 && value.viewports.every(view=>
       Object.keys(view).sort().join(',')==='height,width' && Number.isInteger(view.width) && view.width>=320 && view.width<=1600 &&
       Number.isInteger(view.height) && view.height>=400 && view.height<=1200) &&
     value.viewports.some(view=>view.width<=480) && value.viewports.some(view=>view.width>=1000) &&
-    Array.isArray(value.checks) && value.checks.length>=3 && value.checks.length<=40 &&
-    value.checks.some(step=>['click','space'].includes(step.op)) && value.checks.some(step=>['text','visible','count'].includes(step.op)) &&
-    value.checks.every(({op,target,expected})=>/^(?:[#.]?[a-z][a-z0-9_-]*)$/i.test(target) &&
-      (op==='text'?typeof expected==='string' && expected.length<=120:op==='visible'?typeof expected==='boolean':
-        op==='count'?Number.isSafeInteger(expected):['click','tab','space','focus'].includes(op) && expected===null)),
+    validBrowserChecks(value.checks) &&
+    (!Object.hasOwn(value,'preflight_checks') || validBrowserChecks(value.preflight_checks!)),
   'BROWSER_BINDING','Provide two approved viewports, one static export route, and bounded browser interaction assertions.')
   return value
+}
+
+export function packageBrowserFor(browser: PackageBrowser, verificationOnly:boolean, work:Manifest, source?:Manifest): PackageBrowser {
+  if(!verificationOnly || !browser.preflight_checks || !source) return browser
+  // Worktrees intentionally have different directory identities and Git metadata.
+  const applicationFiles=(snapshot:Manifest)=>Object.fromEntries(Object.entries(snapshot)
+    .filter(([file])=>!file.endsWith('/') && file!=='.git' && !file.startsWith('.git/')))
+  return isDeepStrictEqual(applicationFiles(work),applicationFiles(source)) ?
+    {...browser, checks:browser.preflight_checks} : browser
 }
 const viteApi = 'vite/dist/node/index.js'
 const locks = {npm:['package-lock.json','npm-shrinkwrap.json'], pnpm:['pnpm-lock.yaml'], yarn:['yarn.lock'], bun:['bun.lock','bun.lockb']}

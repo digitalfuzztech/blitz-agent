@@ -6,7 +6,7 @@ import { FactoryStore } from './store.ts'
 import { executeTask, summarizeTask, taskStatus } from './execute.ts'
 import { requireIsolatedExecution } from './execution-readiness.ts'
 import { queueReport, runScheduler } from './scheduler.ts'
-import { onboard, develop, reviewLocalDelivery, reviewSkill, reviewStoppedEffects, resumeQualityGuided } from './operator-workflow.ts'
+import { onboard, newReactProject, develop, reviewLocalDelivery, reviewSkill, reviewStoppedEffects, resumeQualityGuided } from './operator-workflow.ts'
 import {deliveryReport,previewDelivery} from './delivery.ts'
 import {discoverGitHubSkills} from './local-skill-import.ts'
 
@@ -33,7 +33,8 @@ try {
     'skill import':[2], 'skill discover':[1], 'skill list':[1], 'task review-effects':[1],
     'task delivery':[1], 'task preview':[1], 'task resume-guided':[1], develop:[0,1]
   }
-  assert(rest.length === 0 && (group!=='develop'||extra===undefined) && Object.hasOwn(arities, key) &&
+  const reactNew=key==='project new' && !!arg && extra==='--react' && rest.length<=1
+  assert(reactNew || rest.length === 0 && (group!=='develop'||extra===undefined) && Object.hasOwn(arities, key) &&
     arities[key].includes([arg, extra].filter(value => value !== undefined).length),
   'USAGE', 'See README.md for factory commands and arguments.')
   if (key === 'schema') result = contractSchema
@@ -44,7 +45,7 @@ try {
     store = new FactoryStore(fileURLToPath(new URL('../.factory-state/', import.meta.url)),Date.now,{readOnly})
     switch (key) {
       case 'project onboard': result=await onboard(store,arg!); break
-      case 'project new': result=await onboard(store,arg!,true); break
+      case 'project new': result=reactNew?await newReactProject(store,arg!,rest[0]):await onboard(store,arg!,true); break
       case 'project verify': result=await develop(store,arg,undefined,true); break
       case 'task review-guided': result=await reviewLocalDelivery(store,arg!); break
       case 'task review-effects': result=await reviewStoppedEffects(store,arg!); break

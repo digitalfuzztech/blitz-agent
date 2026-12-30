@@ -12,7 +12,7 @@ import { checkSchema } from './schema.ts'
 import { verifyEffects } from './workspace-effects.ts'
 import { normalizeDevelopmentPlan } from './development-plan.ts'
 import { directoryEffects, usesLocalPlanning } from './local-development.ts'
-import { packageBuildEvidence,packageRoot } from './package-development.ts'
+import { packageBrowserFor,packageBuildEvidence,packageRoot } from './package-development.ts'
 
 export type ManagedIdentity = { projectId: string; runId: string; executionId: string; revision: number }
 export type WriterCheckpoint = {
@@ -171,7 +171,10 @@ export function durableQuality(task: { id: string; projectId: string }, executio
           png.readUInt32BE(16) === view.width && png.readUInt32BE(20) === view.height,
         'QUALITY_CHECKPOINT', 'The retained browser evidence changed.')
         if (contract.verification.version === 2 || contract.verification.package_browser) {
-          const expected = (contract.verification.package_browser??contract.verification).checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
+          const config=contract.verification.package_browser ?
+            packageBrowserFor(contract.verification.package_browser,
+              execution.result?.outcome==='verification-only',snapshot.work,execution.initial?.source) : contract.verification
+          const expected = config.checks.filter(({op}: any)=>op !== 'tab' && op !== 'space')
             .map(({op,target}: any)=>({op,target,passed:true}))
           assert(same(shot.assertions,expected),'QUALITY_CHECKPOINT','The retained interaction checks changed.')
         }

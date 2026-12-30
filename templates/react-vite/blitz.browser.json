@@ -1,0 +1,10 @@
+{
+  "output": "dist",
+  "route": "/",
+  "viewports": [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+  "checks": [
+    {"op": "visible", "target": "main", "expected": true},
+    {"op": "click", "target": "#starter-check", "expected": null},
+    {"op": "text", "target": "#starter-result", "expected": "Application ready"}
+  ]
+}

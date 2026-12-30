@@ -66,6 +66,7 @@ export function inspectLocalProject(input:string) {
   ]
   const instructions=['AGENTS.md','README.md'].filter(file=>listed.has(file))
   const reviewed=files.filter(entry=>/^(?:tests?|checks|scripts|e2e)\//i.test(entry.path) ||
+    (packageBrowser && ['blitz.browser.json','index.html'].includes(entry.path)) ||
     /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|(?:pnpm|yarn)[.-]lock(?:\.yaml)?|bun\.lockb?|[^/]+\.config\.[^/]+|tsconfig[^/]*\.json|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|AGENTS\.md)$/i.test(entry.path))
   const writeDirectories=['src','lib','app','pages','components'].filter(dir=>[...listed].some(file=>file.startsWith(dir+'/')) &&
     !reviewed.some(file=>file.path.startsWith(dir+'/')))
@@ -96,7 +97,7 @@ export function inspectLocalProject(input:string) {
 }
 
 export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProject>, seconds:number, repairs:number,
-  specialist:boolean, skills:string[], install?:ProvisionMode, hostBrowserApproved=false) {
+  specialist:boolean, skills:string[], install?:ProvisionMode, hostBrowserApproved=false, requireSelectedSkills=false) {
   assert(process.platform==='win32' && !proposal.blockers.length,'LOCAL_SCOPE',proposal.blockers.join('\n'))
   assert(install ? proposal.provisioning && proposal.packageProject?.manager==='npm' :
     !proposal.packageProject || proposal.packageProject.installed && !proposal.packageProject.missingTools.length,
@@ -185,7 +186,7 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
     purpose:{type:'approved-local-development',objectives:['Deliver operator-approved changes'],deliverables:['Application changes and tested artifacts'],exclusions:['Publishing, installs, and original checkout edits']},
     stack:{status:'existing',components:proposal.stack.map(name=>({name,version_constraint:null,role:'Approved local tooling'})),prerequisites:[]},
     instructions:{project_files:['AGENTS.md',...proposal.instructions.filter(file=>file!=='AGENTS.md')],architecture_files:[],factory_policy_ref:'AGENTS.md',factory_policy_revision:'trusted-local-v1'},
-    capabilities:[],expertise:{skills:entries.map(entry=>({id:entry.id,scope:'project',revision:entry.revision,catalogue_ref:'factory:'+entry.id,required:false})),
+    capabilities:[],expertise:{skills:entries.map(entry=>({id:entry.id,scope:'project',revision:entry.revision,catalogue_ref:'factory:'+entry.id,required:requireSelectedSkills})),
       delegation:{mode:specialist?'conditional':'disabled',max_concurrent_agents:specialist?2:1,selection_criteria:[]}},
     skill_catalogue:entries,
     tools:[{id:'codex',kind:'codex-cli',executable_or_integration_ref:PINNED_CLI,version:PINNED_VERSION,status:'verified',permitted_operations:[localOperation]}],

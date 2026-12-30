@@ -17,7 +17,7 @@ import { qualityPolicy } from './quality-policy.ts'
 import { localCommand } from './local-development.ts'
 import { manifest } from './workspace-effects.ts'
 import { qualityInput } from './static-application.ts'
-import { packageBuildEvidence,packageRoot,stagePackage } from './package-development.ts'
+import { packageBrowserFor,packageBuildEvidence,packageRoot,stagePackage } from './package-development.ts'
 
 const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
 const max = 1024 * 1024
@@ -130,7 +130,8 @@ export async function superviseQuality(taskId: string, directory: string, gateId
         'WORKSPACE_EFFECTS','The approved workspace changed before the local command could run.')
       const storage=packageRoot(loaded.contract.reporting.artifact_root)
       if(gate.kind==='browser') {
-        const browserConfig=config.package_browser
+        const browserConfig=config.package_browser && packageBrowserFor(config.package_browser,
+          task.queueApproval?.verificationOnly===true,work,run.initial?.source)
         const prior=run.controlled.phases.find((entry:any)=>entry.phase==='quality' && entry.result?.gate==='build')
         assert(browserConfig && config.package_browser_host===true && prior?.result?.status==='PASS' && prior.result.snapshotHash===digest(JSON.stringify(work)) &&
           prior.result.contractHash===loaded.hash && /^[0-9a-f-]{36}$/.test(prior.id) && canonical(storage)===storage,

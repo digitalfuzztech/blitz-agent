@@ -24,7 +24,7 @@ import { assertB403RecoveryState, b403Task, b403Project, b403Writer, b403Plan, v
 import { snapshot, sameWorkspace, equivalentSource, indexDrift, legacyB401Identity, reviewLegacyIndex } from './git-index-evidence.ts'
 import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { durableQuality, supportedQualityPhase, writerEvidence } from './managed-checkpoint.ts'
-import { packageBuildEvidence, packageRoot } from './package-development.ts'
+import { packageBrowserFor, packageBuildEvidence, packageRoot } from './package-development.ts'
 import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
 import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
 import { verifyQualityInput, staticWriterPolicy } from './static-application.ts'
@@ -879,7 +879,11 @@ export class FactoryStore {
             'WORKSPACE_EFFECTS','Staged quality input changed during the gate.')
           const commandRef=contract.quality.gates.find((item:any)=>item.id===gate.gate).command_ref
           const command=gate.kind==='node'?localCommand(contract,commandRef):undefined
-          const gateConfig=command? {nodeTest:command.args[0]==='--test'} : contract.verification
+          const gateConfig=command ? {nodeTest:command.args[0]==='--test'} :
+            gate.kind==='browser' && contract.verification.package_browser ?
+              {...contract.verification,package_browser:packageBrowserFor(contract.verification.package_browser,
+                verificationOnly,qualityStart.work,execution.initial?.source)} :
+              contract.verification
           const trusted=trustedNativeCapture(capture,directory)
           if (command?.tool && commandRef==='build' && trusted && capture.receipt?.exitCode===0 &&
               !capture.reason && !capture.receipt.terminated) {
