@@ -1,0 +1,11 @@
+[2026-12-30 16:46:58.680 codex.exe] MXC pid=32812 phase=prepare_request
+[2026-12-30 16:46:58.682 codex.exe] MXC pid=32812 phase=prepare_volumes kind=command
+[2026-12-30 16:46:58.682 codex.exe] MXC pid=32812 phase=prepare_known_folders volumes=4
+[2026-12-30 16:46:58.685 codex.exe] MXC pid=32812 phase=prepare_deny_parents
+[2026-12-30 16:46:58.689 codex.exe] MXC pid=32812 phase=resolve_filesystem_policy
+[2026-12-30 16:46:58.690 codex.exe] MXC pid=32812 phase=resolve_deny_paths
+[2026-12-30 16:46:58.693 codex.exe] MXC pid=32812 phase=expand_volume_grants
+[2026-12-30 16:46:58.693 codex.exe] MXC pid=32812 filesystem grants read=11 write=1 deny=8 argv0_deny_prefix=none
+[2026-12-30 16:46:58.693 codex.exe] MXC pid=32812 phase=spawn prep_ms=11
+[2026-12-30 16:46:58.743 codex.exe] MXC pid=32812 phase=wait spawn_ms=50
+[2026-12-30 16:46:58.810 codex.exe] MXC pid=32812 phase=finished outcome=Exited(0) wait_ms=67

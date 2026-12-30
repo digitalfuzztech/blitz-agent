@@ -21,7 +21,8 @@ export function loadReviewedSkills(contract: any, source: string, work: string, 
     const item = entries.find((entry: any) => entry.id === id)
     const ref = contract.expertise.skills.find((entry: any) => entry.id === id)
     assert(item && ref && item.scope === 'project' && ref.scope === item.scope && ref.revision === item.revision &&
-      ref.catalogue_ref === `factory:${id}` && item.status === 'approved' && item.provenance === 'reviewed-local-synthetic' &&
+      ref.catalogue_ref === `factory:${id}` && item.status === 'approved' &&
+      item.provenance === (contract.verification?.version===3?'reviewed-local-project':'reviewed-local-synthetic') &&
       item.compatibility === 'codex-0.180.0' && item.dependencies.length === 0 && item.permissions.length === 0 &&
       item.file === `.agents/skills/${id}/SKILL.md` &&
       contract.quality.gates.some((gate: any) => gate.id === item.gate && gate.required),

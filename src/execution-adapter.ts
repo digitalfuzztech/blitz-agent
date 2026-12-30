@@ -157,9 +157,14 @@ export async function supervise(..._blockedArguments: unknown[]): Promise<never>
 }
 
 // Persist event metadata, never model messages, tool arguments or raw stderr.
+export function parseWriterFinal(text:string, reviewedLocal=false) {
+  const fenced=reviewedLocal && /^\s*```json\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(text)
+  return JSON.parse(fenced ? fenced[1] : text)
+}
+
 export function assess(capture: Capture, directory: string, schema: any, writable = false,
   planning?: { specialists: 0 | 1; requireIdentifiedStatus?: boolean },
-  controlledCodeMode = false) {
+  controlledCodeMode = false, reviewedLocal = false) {
   const events: Record<string, unknown>[] = []
   let malformed = false
   let unexpected = false
@@ -285,13 +290,13 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
   let outputState = 'valid'
   try {
     finalBytes = artifactBytes(directory, 'final.json')
-    final = JSON.parse(finalBytes.toString('utf8'))
+    final = parseWriterFinal(finalBytes.toString('utf8'),reviewedLocal)
     if (checkSchema(final, schema).length) outputState = 'invalid-output'
   } catch (error) {
     outputState = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing-output' : 'invalid-output'
   }
   let matches = false
-  try { matches = finalEvent !== null && isDeepStrictEqual(JSON.parse(finalEvent), final) } catch {}
+  try { matches = finalEvent !== null && isDeepStrictEqual(parseWriterFinal(finalEvent,reviewedLocal), final) } catch {}
   const supervisorReason = capture.receipt?.reason
   const outcome = !capture.receipt ? 'unreconciled' : capture.overflow ? 'overflow' : capture.reason ?? (
     supervisorReason && supervisorReason !== 'exited' ? supervisorReason :
@@ -299,7 +304,8 @@ export function assess(capture: Capture, directory: string, schema: any, writabl
     capture.receipt.exitCode !== 0 || capture.supervisorExit !== 0 || capture.signal ? 'process-failed' :
     malformed ? 'malformed-jsonl' : unexpected ? 'unexpected-events' :
     completed !== 1 || lastType !== 'turn.completed' || finalEvent === null ? 'missing-final-event' :
-    outputState !== 'valid' ? outputState : !matches ? 'final-mismatch' : 'completed')
+    outputState !== 'valid' ? outputState : !matches ? 'final-mismatch' :
+      reviewedLocal && (final as any)?.status==='blocked' ? 'model-blocked' : 'completed')
   writeFileSync(path.join(directory, 'events.jsonl'), events.map(event => JSON.stringify(event)).join('\n') + '\n', { flag: 'wx' })
   const diagnostics = new Set<string>()
   for (const line of capture.stderr.toString('utf8').split(/\r?\n/)) {

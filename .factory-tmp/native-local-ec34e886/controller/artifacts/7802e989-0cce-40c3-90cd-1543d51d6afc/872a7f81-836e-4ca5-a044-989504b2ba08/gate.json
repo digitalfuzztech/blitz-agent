@@ -1,0 +1,35 @@
+{
+  "durationMs": 1623,
+  "receipt": {
+    "executionId": "872a7f81-836e-4ca5-a044-989504b2ba08",
+    "pid": 27540,
+    "created": "134431021203157769",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "artifacts": [],
+  "testCount": 3,
+  "output": {
+    "stdoutBytes": 583,
+    "stderrBytes": 0,
+    "stdoutSha256": "9c8b4322aa426233838d9ad1380e7e679bd77bd7641758c42d0941a5df7ff11f",
+    "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "gate": "test-1",
+  "kind": "node",
+  "required": true,
+  "projectId": "native-local-ec34e886",
+  "taskId": "stockroom-summary-acceptance",
+  "executionId": "7802e989-0cce-40c3-90cd-1543d51d6afc",
+  "contractHash": "b4bc57b355417b64c32672c7d52cc24fa610b3ae21e52ff38e815c95fa063a44",
+  "artifact": "7802e989-0cce-40c3-90cd-1543d51d6afc/872a7f81-836e-4ca5-a044-989504b2ba08/gate.json",
+  "snapshotHash": "ab155a7d3d6ce2ba282358a142000ca6967b18285576496f569906184423c2cf"
+}

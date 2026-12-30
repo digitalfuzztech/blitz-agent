@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,6 +14,8 @@ import { isolatedHome } from './execution-adapter.ts'
 import { controllerDb, controlledLayout } from './controlled-policy.ts'
 import { loadContract } from './contract.ts'
 import { qualityPolicy } from './quality-policy.ts'
+import { localCommand } from './local-development.ts'
+import { manifest } from './workspace-effects.ts'
 import { qualityInput } from './static-application.ts'
 
 const observed = new WeakMap<Capture, { directory: string; fingerprint: string }>()
@@ -59,7 +61,7 @@ export async function superviseNative(directory: string, phase: 'diagnostic' | '
 export async function superviseControlled(taskId: string, directory: string, phase: 'diagnostic-read' | 'diagnostic-write' | 'plan' | 'write',
   deadlineMs: number, progress: (identity: ProcessIdentity | null, bytes: number) => void, signal?: AbortSignal) {
   assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
-    deadlineMs <= 300_000, 'ISOLATED_EXECUTION_UNSUPPORTED', 'A bounded native Windows run is required.')
+    deadlineMs <= 3_600_000, 'ISOLATED_EXECUTION_UNSUPPORTED', 'A bounded native Windows run is required.')
   verifyPinnedFiles()
   const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
   let task, run, spec
@@ -75,6 +77,9 @@ export async function superviseControlled(taskId: string, directory: string, pha
     const validation = loadContract(project.root)
     assert(validation.status === 'valid' && validation.hash === run.contractHash, 'CONTRACT_CHANGED', 'Approved native contract changed.')
     const layout = controlledLayout(project.root, validation.contract)
+    assert(deadlineMs<=validation.contract.execution.timeout_seconds*1000 &&
+      (layout.writeDirectories.length || deadlineMs<=300_000),
+      'EXECUTION_BUDGET','Native phase exceeds its reviewed budget.')
     assert(path.dirname(run.directory) === validation.contract.reporting.artifact_root,
       'ISOLATED_EXECUTION_UNSUPPORTED', 'Launch evidence is outside the approved controller directory.')
     const home = isolatedHome(run.controlled.authHome)
@@ -82,7 +87,7 @@ export async function superviseControlled(taskId: string, directory: string, pha
       directoryIdentity(home) === task.queueApproval.authIdentity &&
       run.contractHash === task.queueApproval.contractHash && run.workspaceRevision === task.queueApproval.workspaceRevision,
     'NATIVE_APPROVAL', 'The queued native authorization changed before the phase launch.')
-    spec = { phase, ...layout, home,
+    spec = { phase, ...layout, home, local:layout.writeDirectories.length>0,
       specialists: run.controlled.specialists, targetPaths: layout.targetPaths }
   } finally { database.close() }
   assert(pathWin.isAbsolute(spec.home), 'AUTH_ISOLATION', 'Dedicated authentication is required.')
@@ -96,7 +101,7 @@ export async function superviseControlled(taskId: string, directory: string, pha
 export async function superviseQuality(taskId: string, directory: string, gateId: string, deadlineMs: number, expectedWork: Record<string,string> | string,
   progress: () => void, signal?: AbortSignal, token?: string) {
   assert(process.platform === 'win32' && /^[0-9a-f-]{36}$/.test(path.basename(directory)) && deadlineMs > 0 &&
-    deadlineMs <= 35_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
+    deadlineMs <= 300_000, 'QUALITY_BINDING', 'Quality process requires a bounded Windows controller intent.')
   const database = new DatabaseSync(path.join(controllerDb, 'factory.sqlite'), { readOnly: true })
   let spec
   try {
@@ -115,16 +120,32 @@ export async function superviseQuality(taskId: string, directory: string, gateId
       'QUALITY_BINDING', 'Quality gate is not covered by the registered binding.')
     const config = loaded.contract.verification
     const work = typeof expectedWork === 'string' ? { [config.input]: expectedWork } : expectedWork
-    const input = qualityInput(config,layout.work,work)
-    writeFileSync(path.join(directory, 'gate-input.json'), input, { flag: 'wx' })
-    spec = { kind: gate.kind, expected: config.version === 2 ? config : config.expected,
-      viewports: loaded.contract.quality.browser_matrix.map((entry: any) => entry.viewport),
-      workerHash: digest(readFileSync(new URL('./quality-worker.ts', import.meta.url))) }
+    if (gate.kind==='node') {
+      verifyPinnedFiles()
+      assert(typeof expectedWork!=='string' && run.controlled.authHome === task.queueApproval?.authHome &&
+        directoryIdentity(isolatedHome(run.controlled.authHome))===task.queueApproval?.authIdentity,
+      'AUTH_ISOLATION','Local quality requires the approved native execution binding.')
+      assert(JSON.stringify(manifest(layout.work))===JSON.stringify(work),
+        'WORKSPACE_EFFECTS','The approved workspace changed before the local command could run.')
+      const definition=loaded.contract.quality.gates.find((item:any)=>item.id===gateId)
+      spec={phase:'local-quality',...layout,local:true,home:run.controlled.authHome,specialists:0,
+        commandArgs:localCommand(loaded.contract,definition.command_ref).args}
+      writeFileSync(path.join(directory,'gate-input.json'),JSON.stringify(work),{flag:'wx'})
+      for (const name of ['empty-home','runtime-temp','gate-output']) mkdirSync(path.join(directory,name))
+    } else {
+      const input = qualityInput(config,layout.work,work)
+      writeFileSync(path.join(directory, 'gate-input.json'), input, { flag: 'wx' })
+      spec = { kind: gate.kind, expected: config.version === 2 ? config : config.expected,
+        viewports: loaded.contract.quality.browser_matrix.map((entry: any) => entry.viewport),
+        workerHash: digest(readFileSync(new URL('./quality-worker.ts', import.meta.url))) }
+    }
   } finally { database.close() }
   const proof = randomBytes(32).toString('hex')
   writeFileSync(path.join(directory, 'controller-launch'), proof, { flag: 'wx' })
   writeFileSync(path.join(directory, 'controller.heartbeat'), '', { flag: 'wx' })
-  return superviseJob(directory, directory, 'quality-job.ps1', 'FACTORY_QUALITY_JOB', spec, deadlineMs, proof, progress, signal)
+  return 'local' in spec
+    ? superviseJob(directory,spec.work,'controlled-native-job.ps1','FACTORY_CONTROLLED_JOB',spec,deadlineMs,proof,progress,signal)
+    : superviseJob(directory, directory, 'quality-job.ps1', 'FACTORY_QUALITY_JOB', spec, deadlineMs, proof, progress, signal)
 }
 
 async function superviseJob(directory: string, cwd: string, script: string, envKey: string, spec: object,

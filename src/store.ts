@@ -16,7 +16,7 @@ import type { Manifest } from './workspace-effects.ts'
 import * as controlled from './controlled-policy.ts'
 import { developmentPlanSchema, validateDevelopmentPlan, workItemInstruction } from './development-plan.ts'
 import { superviseControlled, superviseQuality } from './native-supervisor.ts'
-import { qualityDecision, qualityPolicy } from './quality-policy.ts'
+import { qualityDecision, qualityPolicy, staticBudget } from './quality-policy.ts'
 import { qualityEvidence } from './quality-evidence.ts'
 import { catalogue, loadReviewedSkills } from './skill-catalogue.ts'
 import { stoppedReadOnlyPlan } from './delegation-evidence.ts'
@@ -26,7 +26,9 @@ import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { durableQuality, supportedQualityPhase, writerEvidence } from './managed-checkpoint.ts'
 import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
 import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
-import { verifyQualityInput } from './static-application.ts'
+import { verifyQualityInput, staticWriterPolicy } from './static-application.ts'
+import { directoryEffects, localCommand, localOperation } from './local-development.ts'
+import { reviewedWriterTimeout } from './writer-timeout-review.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
 const active = new Set(['running', 'verifying', 'repairing'])
@@ -50,6 +52,7 @@ type QueueApproval = {
   contractHash: string; workspaceRevision: string; approvedAt: string; owner: string; authHome: string
   authIdentity: string; costReviewed: boolean; requireSpecialist: boolean
   maxRunSeconds: number; maxRepairCycles: number
+  verificationOnly?: boolean
 }
 type Run = { id: string; owner: string; startedAt: string; endedAt?: string; outcome?: string;
   review?: ManagedIdentity & { taskId: string; reviewer: string; decision: 'approve' | 'reject'; reason: string;
@@ -64,7 +67,7 @@ type Run = { id: string; owner: string; startedAt: string; endedAt?: string; out
     controlled?: { authHome: string; specialists: 0 | 1; requireSpecialist: boolean; phase?: string; phaseId?: string;
       phaseIdentity?: string; phases: { id: string; phase: string; result: unknown }[];
       qualityGate?: string; skills?: unknown[]; qualityRecovery?: { previousStarted: number; previousHeartbeat: number; activeMsCharged: number; resumedAt: number; verificationHash: string; priorInvestigation: string };
-      writerCheckpoint?: WriterCheckpoint; reviewCheckpoint?: ReviewCheckpoint;
+      writerCheckpoint?: WriterCheckpoint; reviewCheckpoint?: ReviewCheckpoint; stoppedWriterReceipt?: NonNullable<Capture['receipt']>;
       qualityContinuations?: { previousHeartbeat: number; chargedMs: number; resumedAt: number }[];
       development?: ReturnType<typeof validateDevelopmentPlan> }
   } }
@@ -289,7 +292,7 @@ export class FactoryStore {
   }
 
   enqueueTask(projectId: string, input: Omit<ControlledInput, 'revision'> & {
-    id: string; request: string; dependencies?: string[]; mode: 'controlled-native'
+    id: string; request: string; dependencies?: string[]; mode: 'controlled-native'; verificationOnly?: boolean
   }) {
     this.schedulerBoundary()
     identifier(input.id)
@@ -302,6 +305,9 @@ export class FactoryStore {
     return this.transaction(() => {
       const { validation } = this.lookup(projectId)
       const contract = validation.contract
+      assert(input.verificationOnly===undefined || typeof input.verificationOnly==='boolean' &&
+        contract?.verification?.version===3 && input.requireSpecialist!==true,
+      'NATIVE_APPROVAL','Queued non-model verification uses a reviewed local project.')
       assert(validation.status === 'valid' && contract?.controlled_native && validation.hash === input.approvedContractHash,
         'NATIVE_APPROVAL', 'Approve the exact valid synthetic project contract before enqueueing.')
       this.scheduledCost(contract, input.costReviewed === true)
@@ -310,13 +316,14 @@ export class FactoryStore {
       const task = this.insertTask({ id: input.id, projectId, request: input.request, dependencies: input.dependencies,
         acceptance: [`structured-output:${contract.execution.result_gate}`] })
       const { plan, home } = this.executionPreflight(task.id, input.authHome)
-      assert(plan.policy === controlled.operation && plan.revision, 'NATIVE_APPROVAL', 'The approved revision and managed layout are required.')
+      assert([controlled.operation,localOperation].includes(plan.policy) && plan.revision, 'NATIVE_APPROVAL', 'The approved revision and managed layout are required.')
       assert(process.env.LOCALAPPDATA && path.dirname(home) === canonical(path.join(process.env.LOCALAPPDATA, 'Temp')),
         'AUTH_ISOLATION', 'The scheduled authentication home must be a direct child of the native Windows Temp directory.')
       task.queueApproval = { contractHash: input.approvedContractHash, workspaceRevision: plan.revision,
         approvedAt: task.createdAt, owner: input.owner, authHome: home, authIdentity: directoryIdentity(home),
         costReviewed: input.costReviewed === true, requireSpecialist: input.requireSpecialist === true,
-        maxRunSeconds: contract.limits.max_run_seconds, maxRepairCycles: contract.limits.max_repair_cycles }
+        maxRunSeconds: contract.limits.max_run_seconds, maxRepairCycles: contract.limits.max_repair_cycles,
+        ...(input.verificationOnly?{verificationOnly:true}:{}) }
       this.save(task)
       return task
     })
@@ -384,12 +391,12 @@ export class FactoryStore {
     return validation
   }
 
-  private update(task: Task, to: string, reason: string, now: number) {
+  private update(task: Task, to: string, reason: string, now: number, reviewedActiveMs?: number) {
     const at = new Date(now).toISOString()
     const run = task.runs.at(-1)
     task.events.push({ from: task.state, to, reason, at, runId: run?.id ?? null })
     if (task.claim && !active.has(to)) {
-      task.elapsedMs += Math.max(0, now - task.claim.started)
+      task.elapsedMs += reviewedActiveMs ?? Math.max(0, now - task.claim.started)
       task.claim = null
       if (run) Object.assign(run, { endedAt: at, outcome: to })
     }
@@ -567,7 +574,7 @@ export class FactoryStore {
     assert(approval, 'NATIVE_APPROVAL', 'The task has no persisted scheduling approval.')
     return this.runControlledWorkflow(id, { revision, owner: approval.owner, authHome: approval.authHome,
       costReviewed: approval.costReviewed, approvedContractHash: approval.contractHash,
-      requireSpecialist: approval.requireSpecialist }, signal, false, token)
+      requireSpecialist: approval.requireSpecialist }, signal, approval.verificationOnly===true, token)
   }
 
   private async runControlledWorkflow(id: string, input: ControlledInput, signal?: AbortSignal,
@@ -590,7 +597,14 @@ export class FactoryStore {
     const binding = { contractHash: input.approvedContractHash, requireSpecialist: input.requireSpecialist === true,
       verificationOnly, schedulerToken, signal }
     const layout = plan.layout
+    const local=plan.policy===localOperation
+    const separatePlan=!local || input.requireSpecialist===true
     const gateDefinitions = qualityPolicy(contract)
+    const reserve=gateDefinitions.reduce((sum,gate)=>sum+gate.timeoutMs,0)
+    const timePolicy = local ? {qualityReserveMs:reserve+10000,minimumRepairMs:reserve+80000} :
+      contract.verification?.version === 2 ? staticBudget(gateDefinitions) : null
+    if (local) assert(schedulerToken && (!input.requireSpecialist || contract.expertise.delegation.mode==='conditional'),
+      'NATIVE_APPROVAL','Trusted local execution requires scheduler approval.')
     assert(!verificationOnly || (contract.verification && contract.controlled_native.checks.length === 0 &&
       task.request === 'Run approved non-model verification only.'),
       'QUALITY_BINDING', 'Non-model verification requires its own explicit task and approved contract.')
@@ -629,8 +643,8 @@ export class FactoryStore {
         })
       const takeSnapshot = () => snapshot(layout)
       const verify = () => this.verifyManagedQuality(id, token, execution.id, deadline, verificationOnly, signal)
-      const stage = async (phase: 'diagnostic-read' | 'diagnostic-write' | 'plan' | 'write', schema?: Buffer, prompt?: string) => {
-        assert(!signal?.aborted && deadline > this.now(), 'NATIVE_CANCELLED', 'The native workflow was cancelled or exhausted its deadline.')
+      const stage = async (phase: 'diagnostic-read' | 'diagnostic-write' | 'plan' | 'write', schema?: Buffer, prompt?: string, phaseDeadline = deadline) => {
+        assert(!signal?.aborted && phaseDeadline > this.now(), 'NATIVE_CANCELLED', 'The native workflow was cancelled or exhausted its deadline.')
         const phaseId = randomUUID()
         const directory = path.join(execution.directory, phaseId)
         mkdirSync(directory)
@@ -641,7 +655,7 @@ export class FactoryStore {
           writeFileSync(path.join(directory, 'prompt.txt'), prompt!, { flag: 'wx' })
         }
         record(current => Object.assign(current.controlled!, { phase, phaseId, phaseIdentity: directoryIdentity(directory) }))
-        const capture = await superviseControlled(id, directory, phase, deadline - this.now(), (identity, bytes) =>
+        const capture = await superviseControlled(id, directory, phase, phaseDeadline - this.now(), (identity, bytes) =>
           record(current => {
             if (phase === 'write') {
               if (identity) current.identity = identity
@@ -674,7 +688,7 @@ export class FactoryStore {
           return await verify()
         }
         let development = execution.controlled!.development
-        if (!development) {
+        if (!development && separatePlan) {
           const prompt = [
             'Return a concise development plan using the response schema. This entire turn is read-only. Do not edit files.',
             `Requirement: ${task.request}`,
@@ -708,7 +722,7 @@ export class FactoryStore {
         }
         assert(sameWorkspace(execution.initial!, takeSnapshot()), 'WORKSPACE_EFFECTS', 'Workspace changed before the writer.')
         const selected = contract.skill_catalogue ? loadReviewedSkills(contract, layout.source, layout.work, [...new Set([
-          ...eligible.filter((entry: any) => entry.required).map((entry: any) => entry.id as string), ...development.plan.skills
+          ...eligible.filter((entry: any) => entry.required).map((entry: any) => entry.id as string), ...(development?.plan.skills ?? [])
         ])]) : []
         const skillInstructions = selected.map(({ instructions, ...evidence }) => ({ evidence, instructions }))
         if (selected.length) record(current => {
@@ -717,24 +731,50 @@ export class FactoryStore {
           }))
         })
         const prompt = [
-          'Implement the requirement using the verified plan in the listed dependency order. You are the only writer. Do not delegate.',
+          development ? 'Implement the requirement using the verified plan in dependency order. You are the only writer. Do not delegate.' :
+            'Read the approved project instructions, plan within this turn, and implement as the only writer. Do not delegate.',
           `Requirement: ${task.request}`,
-          `Approved paths: ${JSON.stringify(layout.targetPaths)}. Do not change other files or use Git, network or external integrations.`,
-          `Verified planning handoff: ${JSON.stringify(development)}.`,
+          local ? `Approved app directories: ${JSON.stringify(layout.writeDirectories)}. Create, change or delete app files only inside them. Do not change checks, tooling or instructions, use Git or external integrations.` :
+            `Approved paths: ${JSON.stringify(layout.targetPaths)}. Do not change other files or use Git, network or external integrations.`,
+          development ? `Verified planning handoff: ${JSON.stringify(development)}.` : '',
+          ...staticWriterPolicy(contract.verification),
           ...skillInstructions.map(skill => `Reviewed skill ${skill.evidence.id}:\n${skill.instructions}`),
           started.task.repairs ? `Bounded repair. Fix only these observed failures: ${JSON.stringify(
             (ready.runs.at(-1)?.execution?.result?.gates as QualityObservation[] | undefined)
-              ?.filter(gate => gate.status === 'FAIL').map(({gate, reason, browser}) => ({gate, reason,
+              ?.filter(gate => gate.status === 'FAIL').map(({gate, reason, browser, diagnostic}) => ({gate, reason, diagnostic,
                 checks: browser?.screenshots.map(shot=>({width:shot.width,accessible:shot.accessible,layout:shot.layout,
                   failed:shot.assertions?.filter(check=>!check.passed).slice(0,12)}))})) ?? ['byte verification'])}` : '',
           'Return the structured result after implementing. The controller will independently verify all gates.'
         ].join('\n')
-        const write = await stage('write', started.plan.schemaBytes, prompt)
+        const writerDeadline = timePolicy ? deadline - timePolicy.qualityReserveMs : deadline
+        if (timePolicy && writerDeadline <= this.now() + 5000) {
+          assert(sameWorkspace(execution.initial!, takeSnapshot()), 'WORKSPACE_EFFECTS', 'Workspace changed before a budget stop.')
+          return this.transaction(() => {
+            const { task: currentTask, execution: current } = this.executionOwner(id, token, execution.id)
+            current.result = { outcome: 'writer-not-started-budget', effectsUncertain: false, deterministicFailure: false }
+            return this.update(currentTask, 'failed', 'Insufficient approved writer time after reserving quality time; writer not started.', this.now())
+          })
+        }
+        const write = await stage('write', started.plan.schemaBytes, prompt, writerDeadline)
         let finished = this.finishFixtureExecution(id, token, execution.id, write.capture)
         if (finished.state === 'verifying' && gateDefinitions.length) finished = await verify()
         const outcome = finished.runs.at(-1)?.execution?.result
         if (finished.state !== 'failed' || outcome?.deterministicFailure !== true ||
-          finished.repairs >= development.plan.max_repairs || signal?.aborted) return finished
+          finished.repairs >= (development?.plan.max_repairs ?? contract.limits.max_repair_cycles) || signal?.aborted) return finished
+        if (timePolicy && Math.min(plan.config.timeout_seconds * 1000,
+          contract.limits.max_run_seconds * 1000 - finished.elapsedMs) < timePolicy.minimumRepairMs) {
+          // The earlier deterministic failure already released its claim. Do not
+          // reserve a repair or start another model turn with inadequate time.
+          return this.transaction(() => {
+            const current = this.task(id)
+            this.revision(current, finished.revision)
+            current.runs.at(-1)!.execution!.investigation =
+              'Repair not dispatched: remaining approved time cannot cover the minimum writer, diagnostics and quality allowance.'
+            current.revision++
+            this.save(current)
+            return current
+          })
+        }
         const retry = this.transition(id, { revision: finished.revision, to: 'queued', reason: 'Verified deterministic failure eligible for repair.' })
         ready = this.transition(id, { revision: retry.revision, to: 'ready', reason: 'Revalidated original contract and repair budget.',
           costReviewed: input.costReviewed })
@@ -791,8 +831,10 @@ export class FactoryStore {
             () => record(() => {}), signal, token)
           assert(verifyQualityInput(contract.verification,artifactBytes(directory,'gate-input.json'),qualityStart.work),
             'WORKSPACE_EFFECTS','Staged quality input changed during the gate.')
+          const gateConfig=gate.kind==='node'? {nodeTest:localCommand(contract,
+            contract.quality.gates.find((item:any)=>item.id===gate.gate).command_ref).args[0]==='--test'} : contract.verification
           const evidence = qualityEvidence(capture, trustedNativeCapture(capture, directory), directory,
-            gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport),contract.verification)
+            gate.kind, contract.quality.browser_matrix.map((entry: any) => entry.viewport),gateConfig)
           const observation = { ...evidence, gate: gate.gate, kind: gate.kind, required: gate.required, projectId: task.projectId,
             taskId: id, executionId: execution.id, contractHash: execution.contractHash,
             artifact: `${execution.id}/${phaseId}/gate.json`, snapshotHash: qualityHash }
@@ -1073,7 +1115,7 @@ export class FactoryStore {
       const { task, project, plan, home, contract } = this.executionPreflight(id, input.authHome)
       if (task.queueApproval) {
         const queued = task.queueApproval
-        assert(approved?.schedulerToken && !approved.verificationOnly &&
+        assert(approved?.schedulerToken && !!approved.verificationOnly === !!queued.verificationOnly &&
           queued.contractHash === approved.contractHash && queued.workspaceRevision === plan.revision &&
           queued.authHome === home && queued.authIdentity === directoryIdentity(home) &&
           queued.owner === input.owner && queued.requireSpecialist === approved.requireSpecialist &&
@@ -1086,7 +1128,8 @@ export class FactoryStore {
       }
       if (fixture) assert([project.root, plan.snapshot.cwd.path, plan.snapshot.artifacts.path, home]
         .every(target => contains(fixture, target)), 'FIXTURE_SCOPE', 'Fixture project and outputs must stay in the test directory.')
-      assert(plan.policy === (approved ? controlled.operation : nativeWrite ? native.operation : 'structured-codex-probe'),
+      assert(approved ? [controlled.operation,localOperation].includes(plan.policy) :
+        plan.policy === (nativeWrite ? native.operation : 'structured-codex-probe'),
         'ISOLATED_EXECUTION_UNSUPPORTED', 'Execution claim does not match the approved scope.')
       if (nativeWrite && !approved) assert(task.request === native.prompt && task.runs.length === 0 && this.listTasks().length === 1,
         'ISOLATED_EXECUTION_UNSUPPORTED', 'Only the authorized task may claim the native specimen once.')
@@ -1117,7 +1160,8 @@ export class FactoryStore {
           'Resolve the prior execution before claiming a replacement.')
         if (approved) assert(prior.result.deterministicFailure === true && prior.result.effectsUncertain === false &&
           (approved.verificationOnly ? prior.result.outcome === 'verification-only' :
-            prior.controlled?.development && task.repairs < prior.controlled.development.plan.max_repairs),
+            plan.policy===localOperation && !approved.requireSpecialist ||
+              prior.controlled?.development && task.repairs < prior.controlled.development.plan.max_repairs),
         'RUN_NOT_RECONCILED', 'Only a planned deterministic repair can replace the prior controlled execution.')
         if (task.runs.some(run => run.execution && run.execution.result?.outcome !== 'prelaunch-blocked')) {
           assert(task.repairs < limits.max_repair_cycles, 'LIMIT_EXHAUSTED', 'No execution retries remain.')
@@ -1218,11 +1262,13 @@ export class FactoryStore {
       const safeOutput = directorySafe && (!execution.controlled ||
         directoryIdentity(outputDir) === execution.controlled.phaseIdentity)
       let result: Record<string, unknown> = { outcome: 'unreconciled' }
+      const projectInfo = execution.controlled ? this.lookup(task.projectId) : null
       if (capture && safeOutput) {
         const schema = artifactBytes(outputDir, 'response.schema.json')
         assert(digest(schema) === execution.schemaHash, 'EXECUTION_RESULT', 'The staged output schema changed.')
         result = assess(capture, outputDir, JSON.parse(schema.toString('utf8')), !!execution.initial, undefined,
-          !!execution.controlled && execution.controlled.phase === 'write' && trustedNativeCapture(capture, outputDir))
+          !!execution.controlled && execution.controlled.phase === 'write' && trustedNativeCapture(capture, outputDir),
+          projectInfo?.validation.hash===execution.contractHash && projectInfo?.validation.contract.verification?.version===3)
       }
       execution.result = result
       const { identity, receipt } = safeOutput ? readTermination(outputDir) : { identity: null, receipt: null }
@@ -1232,6 +1278,11 @@ export class FactoryStore {
           result.outcome === 'unreconciled' || result.effectsUncertain === true ||
           execution.identity && !isDeepStrictEqual(execution.identity, identity)) {
         if (identity && (!execution.identity || isDeepStrictEqual(execution.identity, identity))) execution.identity = identity
+        if (supervisorConfirmed && execution.controlled?.phase === 'write' && receipt && safeOutput &&
+          identity && isDeepStrictEqual(identity, capture?.identity) &&
+          (!execution.identity || isDeepStrictEqual(execution.identity, identity))) {
+          execution.controlled.stoppedWriterReceipt = receipt
+        }
         execution.investigation = supervisorConfirmed
           ? 'Job termination confirmed. Execution effects require explicit reconciliation. Ownership remains held.'
           : 'Termination or execution outcome is uncertain. Ownership remains held.'
@@ -1241,7 +1292,6 @@ export class FactoryStore {
       }
       execution.identity = identity!
       let verifiedWrite: { current: Manifest; effects: ReturnType<typeof verifyEffects> } | undefined
-      const projectInfo = execution.controlled ? this.lookup(task.projectId) : null
       const policy = projectInfo?.validation.contract?.controlled_native
       const layout = projectInfo ? controlled.controlledLayout(projectInfo.root, projectInfo.validation.contract) : native
       const scope = policy?.writes ?? native.scope
@@ -1249,7 +1299,9 @@ export class FactoryStore {
         try {
           const currentSnapshot = snapshot(layout, !!execution.controlled)
           const current = currentSnapshot.work
-          const effects = verifyEffects(execution.initial.work, current, scope)
+          const effects = projectInfo?.validation.contract.verification?.version===3 ?
+            directoryEffects(execution.initial.work,current,projectInfo.validation.contract.verification.write_directories) :
+            verifyEffects(execution.initial.work, current, scope)
           result.workspaceEffects = effects
           assert(effects.violations.length === 0 && equivalentSource(execution.initial, currentSnapshot) &&
             isDeepStrictEqual(execution.initial.sibling, currentSnapshot.sibling) &&
@@ -1285,7 +1337,8 @@ export class FactoryStore {
           const checks = policy ? policy.checks.map((check: { gate: string; path: string; sha256: string }) => ({
             gate: check.gate, passed: current[check.path] === check.sha256
           })) : [{ gate: native.gate, passed: exactBytesGate(artifactBytes(native.work, native.target), native.expected) }]
-          if (policy) assert(execution.controlled?.development, 'DEVELOPMENT_PLAN', 'Implementation needs completed planning evidence.')
+          const inlinePlanning=plan.policy===localOperation && !execution.controlled?.requireSpecialist
+          if (policy && !inlinePlanning) assert(execution.controlled?.development, 'DEVELOPMENT_PLAN', 'Implementation needs completed planning evidence.')
           const passed = writeVerificationPassed(checks, policy, isDeepStrictEqual(effects.changes, native.scope))
           assert(isDeepStrictEqual(current, manifest(layout.work)),
             'WORKSPACE_EFFECTS', 'Worktree changed during deterministic verification.')
@@ -1299,11 +1352,12 @@ export class FactoryStore {
               entry.controlled?.phases[2]?.phase === 'plan' &&
               isDeepStrictEqual(entry.controlled.development, execution.controlled!.development))
             const planner = planning?.controlled?.phases[2]?.result as { finalHash?: string } | undefined
-            assert(supervisorConfirmed && planning && planner?.finalHash, 'RECOVERY_EVIDENCE',
+            assert(supervisorConfirmed && (inlinePlanning || planning && planner?.finalHash), 'RECOVERY_EVIDENCE',
               'Writer checkpoint lacks trusted planning or termination.')
             execution.controlled.writerCheckpoint = {
-              receipt, verificationHash: digest(artifactBytes(outputDir, 'verification.json')), plannerHash: planner.finalHash,
-              planningExecutionId: planning.id, writerDirectory: directoryIdentity(outputDir),
+              receipt, verificationHash: digest(artifactBytes(outputDir, 'verification.json')),
+              ...(planning && planner?.finalHash ? {plannerHash:planner.finalHash,planningExecutionId:planning.id}:{}),
+              writerDirectory: directoryIdentity(outputDir),
               budgetMs: Math.min(plan.config.timeout_seconds * 1000,
                 project.validation.contract.limits.max_run_seconds * 1000 - task.elapsedMs),
               chargedMs: 0, repairs: task.repairs
@@ -1383,6 +1437,47 @@ export class FactoryStore {
             }
           }
         }
+      }
+      // A stopped writer is not a successful writer checkpoint. Review only
+      // controller-observed timeouts, never a receipt supplied by itself.
+      if (process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb) &&
+          effectsReviewed === true && typeof reason === 'string' && reason.trim() && reason.length <= 1000 &&
+          task.state === 'running' && execution.initial && execution.controlled?.phase === 'write' &&
+          execution.result?.outcome === 'timeout' && this.executionDirectoryMatches(execution)) {
+        let validated: {review: ReturnType<typeof reviewedWriterTimeout>; chargedMs: number} | undefined
+        try {
+          const c = execution.controlled
+          const directory = path.join(execution.directory, c.phaseId!)
+          assert(directoryIdentity(directory) === c.phaseIdentity, 'RECOVERY_EVIDENCE', 'Writer directory was replaced.')
+          const observed = readTermination(directory)
+          const project = this.lookup(task.projectId)
+          assert(project.validation.status === 'valid' && project.validation.hash === execution.contractHash,
+            'CONTRACT_CHANGED', 'Original approved contract changed.')
+          const config = executionConfiguration(project.root, project.validation.contract)
+          assert(config.layout && isDeepStrictEqual(config.snapshot, project.executionPaths) &&
+            config.revision === execution.workspaceRevision, 'RECOVERY_EVIDENCE', 'Workspace identity or Git revision changed.')
+          const current = snapshot(config.layout)
+          const review = reviewedWriterTimeout(execution, observed, current, project.validation.contract.controlled_native.writes,
+            config.layout.writeDirectories)
+          assert(sameWorkspace(current, snapshot(config.layout)), 'WORKSPACE_EFFECTS', 'Workspace changed during review.')
+          const chargedMs = Math.max(task.claim.heartbeat - task.claim.started, Number(execution.result.elapsedMs),
+            project.validation.contract.limits.max_run_seconds * 1000 - task.elapsedMs, 0)
+          assert(Number.isSafeInteger(chargedMs), 'LIMIT_EXHAUSTED', 'Missing active time evidence.')
+          validated = {review, chargedMs}
+        } catch { /* missing or altered evidence cannot release the claim */ }
+        if (validated) {
+          const {review, chargedMs} = validated
+          execution.result = { ...execution.result, outcome: 'timeout-reviewed', priorOutcome: 'timeout',
+            originalEffectsUncertain: true, effectsReviewed: true, effectsUncertain: false, deterministicFailure: false,
+            timeoutReview: { ...review, chargedMs, reason } }
+          execution.investigation = 'Timed-out writer reconciled as failed after explicit effects review. No success or retry authorized.'
+          // Do not charge overnight operator waiting, and do not refund the
+          // remaining approved time or repair reservation for this timeout.
+          return this.update(task, 'failed', execution.investigation, this.now(), chargedMs)
+        }
+        // Keep the authenticated historical observation intact if a review
+        // cannot yet be substantiated; it must remain possible to review later.
+        return task
       }
       execution.investigation = 'No authenticated supervisor channel or sufficient persisted observation and reviewed effects are available. Worker artifacts cannot release ownership.'
       task.revision++

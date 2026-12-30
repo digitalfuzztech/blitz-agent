@@ -3,10 +3,22 @@ import { assert, FactoryError } from './contract.ts'
 import { artifactBytes, digest } from './execution-adapter.ts'
 import { compileQualityPage } from './quality-page.ts'
 
-const tags = new Set('header nav main section article aside footer div span p h1 h2 h3 h4 ul ol li a form fieldset legend label input button details summary figure figcaption dl dt dd table caption thead tbody th tr td strong em small hr br'.split(' '))
+const tags = new Set('header nav main section article aside footer div span p h1 h2 h3 h4 ul ol li a form fieldset legend label input button details summary figure figcaption dl dt dd table caption thead tbody th tr td strong em small i b u s mark sub sup abbr code kbd samp time hr br'.split(' '))
 const voidTags = new Set(['input', 'hr', 'br'])
 const attributes = /^(?:id|class|role|aria-[a-z-]+|data-[a-z0-9-]+|href|type|name|value|for|tabindex|checked|hidden|open|scope)$/
 const targetPattern = /^(?:[#.][a-z0-9_-]+|[a-z][a-z0-9-]*)$/i
+
+// Keep model-facing constraints derived from the actual restricted compiler.
+export function staticWriterPolicy(config: any) {
+  if (config?.version !== 2) return []
+  return [
+    'Static compiler policy (mandatory): the page and fragment are HTML fragments, not full documents. Include exactly one <!-- content --> marker in the page.',
+    `Allowed lowercase HTML tags: ${[...tags].join(', ')}. Close and properly nest all except ${[...voidTags].join(', ')}; no other comments or self-closing syntax.`,
+    `Allowed HTML attributes: ${attributes.source}. Double-quoted values only; only hidden, open and checked may be bare. Unique ASCII IDs; href only #local-id on anchors. Inputs checkbox/radio only, buttons button/reset only; no tabindex=-1 on primary controls.`,
+    'CSS must be ASCII, no comments, backslash escapes, <, url(), @import, @font-face or image-set(). No scripts, external assets or URLs. Each source <= 48 KiB UTF-8.',
+    `The controller will exercise these exact approved browser steps (in order): ${JSON.stringify(config.checks)}. Ensure selectors, labels, visible focus, pointer behavior and layout work. Do not run the controller gates yourself or edit them.`
+  ]
+}
 
 export function validateStaticPolicy(config: any, writes: { path: string }[]) {
   const files = Object.values(config.files) as string[]
@@ -37,6 +49,7 @@ export function qualityInput(config: any, root: string, work: Record<string, str
 }
 
 export function verifyQualityInput(config: any, input: Buffer, work: Record<string,string>) {
+  if (config.version === 3) return input.equals(Buffer.from(JSON.stringify(work)))
   if (config.version === 1) return digest(input) === work[config.input]
   const parts = JSON.parse(input.toString('utf8'))
   return parts && Object.keys(parts).length === 3 && Object.entries(config.files).every(([key,file]) =>
@@ -82,6 +95,7 @@ function checkedMarkup(markup: string, ids: Set<string>) {
 }
 
 export function compileStaticApplication(config: any, input: {page:string;fragment:string;stylesheet:string}) {
+  assert(typeof config?.title === 'string' && config.title.length <= 100 && !/[<>&]/.test(config.title), 'STATIC_SOURCE', 'Invalid static document title.')
   const marker = '<!-- content -->'
   assert(input && [input.page,input.fragment,input.stylesheet].every(value=>typeof value==='string' && value.trim()) &&
     input.page.split(marker).length===2,'STATIC_SOURCE','The page must contain exactly one content marker and all sources must be present.')
@@ -103,4 +117,27 @@ export function qualityBuild(config: any, input: any) {
 
 export function isStaticSourceError(error: unknown) {
   return error instanceof FactoryError && error.code === 'STATIC_SOURCE'
+}
+
+// Only controller-owned fixed strings may cross the quality evidence boundary.
+// No raw project markup, exception stack, or arbitrary worker text is included.
+export const staticSourceDiagnostics = [
+  'Invalid static document title.',
+  'Invalid markup or unsupported comment.',
+  'Markup contains an unsupported element.',
+  'HTML elements must be closed and properly nested.',
+  'Unsupported, duplicate or unquoted HTML attribute.',
+  'HTML attribute requires a double-quoted value.',
+  'Links must be local fragments.',
+  'Markup IDs must be unique safe identifiers.',
+  'Only local selection inputs are allowed.',
+  'A button cannot submit data.',
+  'Primary controls must remain keyboard reachable.',
+  'HTML is incomplete or contains unsupported markup.',
+  'The page must contain exactly one content marker and all sources must be present.',
+  'CSS contains an external resource, escape, or unsupported token.'
+] as const
+export function staticSourceDiagnostic(error: unknown) {
+  return isStaticSourceError(error) && staticSourceDiagnostics.includes((error as Error).message as any)
+    ? (error as Error).message : undefined
 }

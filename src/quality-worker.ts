@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { checkSchema } from './schema.ts'
 import { expectedSchema } from './quality-policy.ts'
 import { compileQualityPage } from './quality-page.ts'
-import { isStaticSourceError, qualityBuild } from './static-application.ts'
+import { isStaticSourceError, qualityBuild, staticSourceDiagnostic } from './static-application.ts'
 
 const [kind, encoded] = process.argv.slice(2)
 const spec = JSON.parse(encoded)
@@ -206,7 +206,7 @@ try {
     } else throw new Error('invalid-kind')
   }
 } catch (error) {
-  if (isStaticSourceError(error)) console.log(JSON.stringify({status:'FAIL',reason:'static-source'}))
+  if (isStaticSourceError(error)) console.log(JSON.stringify({status:'FAIL',reason:'static-source', diagnostic:staticSourceDiagnostic(error)}))
   else {
     console.log(JSON.stringify({ status: 'BLOCKED', reason: 'verifier-environment' }))
     process.exitCode = 2

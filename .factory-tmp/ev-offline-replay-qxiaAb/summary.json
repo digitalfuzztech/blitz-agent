@@ -1,0 +1,28 @@
+{
+  "output": "D:\\Programming\\ai-agentic-development\\.factory-tmp\\ev-offline-replay-qxiaAb",
+  "taskId": "pilot-01-ev-discovery-studio-normalized",
+  "taskState": "running",
+  "review": {
+    "ready": true,
+    "revision": 599,
+    "receipt": {
+      "executionId": "9d6a98cc-3ed5-464b-bda4-925cfd394115",
+      "pid": 13020,
+      "created": "134430817577242658",
+      "version": 2,
+      "activeProcesses": 0,
+      "exitCode": 125,
+      "resumed": true,
+      "terminated": true,
+      "reason": "timeout"
+    },
+    "effects": {
+      "changes": [],
+      "violations": []
+    },
+    "workHash": "8edd4299df68010fd6f4a93ee46fc5c7cc8e2422a9a49f40905a156985d4dbc2",
+    "evidence": "legacy-controller-observation"
+  },
+  "independentReplay": "PASS",
+  "note": "Independent replay only. No task state, original artifact, or model execution changed."
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "path": "src/static-application.ts",
+    "before": "60bb9b1f315ec3e4fbc3288869972180af0d5fea3e2c5088326307c924baac48",
+    "beforeLF": "60bb9b1f315ec3e4fbc3288869972180af0d5fea3e2c5088326307c924baac48",
+    "after": "4dec9ad0921deb863e0831add4a17cde412445a8e35d4adacfcd14f3fc561fdc"
+  },
+  {
+    "path": "src/quality-worker.ts",
+    "before": "ac1e767ba3c57ea178376ba95c3fc118c7357143a0527ff9095ca06b049a310f",
+    "beforeLF": "ac1e767ba3c57ea178376ba95c3fc118c7357143a0527ff9095ca06b049a310f",
+    "after": "efe75bb4b9abc1f2e8854070cbfb162e49385d3a089317ea3e5304cd47b0a725"
+  },
+  {
+    "path": "src/quality-evidence.ts",
+    "before": "0f8caf0a9f91609ead36ecad285a2535a5526fa482e56b4727b691f38efe6c81",
+    "beforeLF": "0f8caf0a9f91609ead36ecad285a2535a5526fa482e56b4727b691f38efe6c81",
+    "after": "4f9b214f31370746468308700d5606888ac7b3fbcf1ded7a8e90e21f7bf8c4d7"
+  },
+  {
+    "path": "src/quality-policy.ts",
+    "before": "5181906dba2470680f1bd7b2e94f0bf13364d747004c102bb2b5e485820695df",
+    "beforeLF": "5181906dba2470680f1bd7b2e94f0bf13364d747004c102bb2b5e485820695df",
+    "after": "08e47efbebf750159ca43638e56d5af71d17b6963c961296ddd14af44891b169"
+  },
+  {
+    "path": "src/store.ts",
+    "before": "38ea7219a29e4e96ace1a2729ca55a3e7c554236ddde68a0b2c460551278cb0d",
+    "beforeLF": "38ea7219a29e4e96ace1a2729ca55a3e7c554236ddde68a0b2c460551278cb0d",
+    "after": "c0298c57a2a89f456b9e72ac4dc23e28e0b7540d32dc85261a9a3f214c37657d"
+  },
+  {
+    "path": "src/writer-timeout-review.ts",
+    "before": null,
+    "beforeLF": null,
+    "after": "ea4f06277775fd74e3beed6ef39ae0a5b93baa5c593a4db784e195c0473b52ec"
+  },
+  {
+    "path": "tests/quality.test.ts",
+    "before": "1b7a4d7f48a8eb5b16a70b8627c91032fdf3c2171a89eed608403f3c4e0f389e",
+    "beforeLF": "1b7a4d7f48a8eb5b16a70b8627c91032fdf3c2171a89eed608403f3c4e0f389e",
+    "after": "b403ec7e858979b570b6a935d9de090c15de1b08c9ab733f7e08860afbdc4343"
+  },
+  {
+    "path": "tests/support/windows-job-fixture.ps1",
+    "before": "9192bce5e3046554c49a4a1506fb1a599336b13907f337757aca5ec02751ffd6",
+    "beforeLF": "9192bce5e3046554c49a4a1506fb1a599336b13907f337757aca5ec02751ffd6",
+    "after": "3dcdc175e7ec5f450d281fb52256ceb6b234bfb6c9dd3d83c08ffcba5fb45ea7"
+  },
+  {
+    "path": "tests/replay-ev-pilot.ts",
+    "before": null,
+    "beforeLF": null,
+    "after": "15650790fe3966e53b71aea4a1b66372b44481b1037f8c8587899a9819cd4ed9"
+  },
+  {
+    "path": "docs/pilot-reliability-remediation.md",
+    "before": null,
+    "beforeLF": null,
+    "after": "2b2d01848870e6d7e812314249ba1d674c9aa2b68cc6f67b727dd0756dde0865"
+  }
+]

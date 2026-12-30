@@ -1,13 +1,35 @@
 import { artifactBytes, digest } from './execution-adapter.ts'
 import type { Capture } from './execution-adapter.ts'
 import type { QualityKind } from './quality-policy.ts'
-import { qualityBuild } from './static-application.ts'
+import { qualityBuild, staticSourceDiagnostics } from './static-application.ts'
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
 
 export function qualityEvidence(capture: Capture, trusted: boolean, directory: string, kind: QualityKind,
   viewports: {width: number; height: number}[], config?: any) {
   const base = { durationMs: capture.elapsedMs, receipt: capture.receipt, supervisorExit: capture.supervisorExit }
   if (!trusted || !capture.receipt || capture.overflow || capture.reason || capture.receipt.terminated) {
     return { ...base, status: 'UNCERTAIN', category: 'uncertain', reason: capture.reason ?? 'unverified-process' }
+  }
+  if (kind==='node') {
+    try {
+      const root=path.join(directory,'gate-output')
+      const files=readdirSync(root).sort()
+      if(files.length>16) throw Error('Too many gate artifacts.')
+      const artifacts=files.map(file=>({file,sha256:digest(artifactBytes(root,file))}))
+      const stdout=capture.stdout.toString('utf8')
+      const testCount=config?.nodeTest ? Number(/^# tests ([0-9]+)\r?$/m.exec(stdout)?.[1]??0) : undefined
+      const passed=capture.receipt.exitCode===0 && (!config?.nodeTest ||
+        testCount!>0 && /^# fail 0\r?$/m.test(stdout) && /^# cancelled 0\r?$/m.test(stdout) &&
+          Number(/^# pass ([0-9]+)\r?$/m.exec(stdout)?.[1]??0)>0)
+      return {...base,status:passed?'PASS':'FAIL',category:passed?null:'deterministic',
+        reason:passed?'verified':capture.receipt.exitCode===0?'missing-test-evidence':'reviewed-node-command-exit',artifacts,
+        ...(testCount===undefined?{}:{testCount}),
+        output:{stdoutBytes:capture.stdout.length,stderrBytes:capture.stderr.length,
+          stdoutSha256:digest(capture.stdout),stderrSha256:digest(capture.stderr)}}
+    } catch {
+      return {...base,status:'UNCERTAIN',category:'uncertain',reason:'unsafe-gate-artifacts'}
+    }
   }
   try {
     const record = JSON.parse(capture.stdout.toString('utf8'))
@@ -17,6 +39,7 @@ export function qualityEvidence(capture: Capture, trusted: boolean, directory: s
     if (capture.receipt.exitCode !== 0 || !['PASS', 'FAIL'].includes(record.status) ||
       (record.status === 'PASS') !== (record.reason === 'verified') ||
       !['verified', 'acceptance-values', 'data-schema', 'browser-assertion', 'static-source'].includes(record.reason)) throw new Error()
+    const diagnostic = record.reason === 'static-source' && staticSourceDiagnostics.includes(record.diagnostic) ? record.diagnostic as string : undefined
     let browser
     let build
     if (kind === 'build' && record.status === 'PASS') {
@@ -55,7 +78,7 @@ export function qualityEvidence(capture: Capture, trusted: boolean, directory: s
       browser = { product: record.browser, consoleErrors: record.consoleErrors, screenshots }
     } else if (kind === 'browser' && record.status === 'PASS') throw new Error()
     return { ...base, status: record.status as 'PASS' | 'FAIL', category: record.status === 'FAIL' ? 'deterministic' : null,
-      reason: record.reason as string, browser, build }
+      reason: record.reason as string, ...(diagnostic ? { diagnostic } : {}), browser, build }
   } catch {
     return { ...base, status: 'UNCERTAIN', category: 'uncertain', reason: 'missing-or-invalid-gate-evidence' }
   }

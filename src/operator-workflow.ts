@@ -1,0 +1,136 @@
+import {createInterface} from 'node:readline/promises'
+import {stdin,stdout} from 'node:process'
+import {randomUUID} from 'node:crypto'
+import path from 'node:path'
+import {mkdirSync,writeFileSync} from 'node:fs'
+import {assert} from './contract.ts'
+import {inspectLocalProject,prepareLocalProject} from './local-onboarding.ts'
+import {queueReport,runScheduler} from './scheduler.ts'
+import type {FactoryStore} from './store.ts'
+import {summarizeTask,taskStatus} from './execute.ts'
+import {inspectGitHubSkill,importGitHubSkill} from './local-skill-import.ts'
+
+function terminal() {
+  assert(stdin.isTTY && stdout.isTTY,'OPERATOR_TERMINAL','Open the guided command in the PhpStorm terminal.')
+  return createInterface({input:stdin,output:stdout})
+}
+
+export async function onboard(store:FactoryStore, root:string, fresh=false) {
+  const io=terminal()
+  try {
+    if(fresh) {
+      const folder=path.resolve(root)
+      const answer=await io.question(`Create a dependency-free Node.js starter at ${folder}? Type create: `)
+      assert(answer==='create','APPROVAL_REQUIRED','Starter creation was not approved.')
+      mkdirSync(folder)
+      mkdirSync(path.join(folder,'src'))
+      mkdirSync(path.join(folder,'test'))
+      writeFileSync(path.join(folder,'package.json'),'{"private":true,"type":"module"}\n',{flag:'wx'})
+      writeFileSync(path.join(folder,'src','index.js'),'export const ready = () => true\n',{flag:'wx'})
+      writeFileSync(path.join(folder,'test','smoke.test.js'),
+        "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { ready } from '../src/index.js'\ntest('application loads', () => assert.equal(ready(), true))\n",{flag:'wx'})
+    }
+    const proposal=inspectLocalProject(root)
+    stdout.write(JSON.stringify({origin:proposal.root,stack:proposal.stack,instructions:proposal.instructions,
+      copy:proposal.files.map(file=>file.path),skipped:proposal.skipped,approvedWriteDirectories:proposal.writeDirectories,
+      reviewedCommands:proposal.commands,reviewedSkillCandidates:proposal.skills,blockers:proposal.blockers},null,2)+'\n')
+    assert(!proposal.blockers.length,'LOCAL_SCOPE',proposal.blockers.join('\n'))
+    const seconds=Number((await io.question('Overall active budget in minutes [15]: '))||'15')*60
+    const repairs=Number((await io.question('Eligible automated repairs [1], or 0: '))||'1')
+    const skillInput=proposal.skills.length ? (await io.question('Reviewed skill paths to include, comma separated [none]: ')).trim():''
+    const skills=skillInput ? skillInput.split(',').map(file=>file.trim()) : []
+    const specialist=(await io.question('Allow a separate read-only specialist phase if a task requests it? [no]: '))==='yes'
+    stdout.write(JSON.stringify({budgetSeconds:seconds,repairs,skills,specialist,network:'Native commands offline',
+      delivery:'Separate Git worktree with explicit final review'},null,2)+'\n')
+    assert((await io.question('Approve the listed files, checks, skills and budgets? Type approve: '))==='approve',
+      'APPROVAL_REQUIRED','Project onboarding was not approved.')
+    const allocation=prepareLocalProject(proposal,seconds,repairs,specialist,skills)
+    const project=store.register(allocation.source,allocation.id)
+    assert(project.validation.status==='valid','CONTRACT_NOT_READY','The generated project did not pass registration checks.')
+    return {...allocation,contractHash:project.validation.hash}
+  } finally {io.close()}
+}
+
+export async function develop(store:FactoryStore, projectInput?:string, requestInput?:string, verificationOnly=false) {
+  const io=terminal()
+  let selection
+  try {
+    const projectId=projectInput || (stdout.write(store.listProjects().map(p=>p.id+'\n').join('')),
+      (await io.question('Registered project ID: ')).trim())
+    const project=store.lookup(projectId)
+    const contract=project.validation.contract
+    assert(project.validation.status==='valid' && contract?.verification?.version===3,
+      'LOCAL_SCOPE','Onboard an approved local project before using this entry point.')
+    const request=verificationOnly?'Run approved non-model verification only.':requestInput || await io.question('Development requirement: ')
+    const authHome=process.env.BLITZ_AUTH_HOME || (await io.question('Dedicated temporary Codex home: ')).trim()
+    const requireSpecialist=!verificationOnly && contract.expertise.delegation.mode==='conditional' &&
+      (await io.question('Request a separate read-only specialist phase for this task? [no]: '))==='yes'
+    stdout.write(JSON.stringify({project:projectId,workspace:contract.execution.cwd,request,requireSpecialist,verificationOnly,
+      writeDirectories:contract.verification.write_directories,commands:contract.commands,
+      budgets:contract.limits,contractHash:project.validation.hash,monetaryUsage:'unavailable'},null,2)+'\n')
+    const choice=await io.question('Type run to approve and dispatch, or enqueue to approve and queue: ')
+    assert(choice==='run'||choice==='enqueue','APPROVAL_REQUIRED','Task scope and budget were not approved.')
+    const task=store.enqueueTask(projectId,{id:'task-'+randomUUID(),request,authHome,mode:'controlled-native',
+      owner:'operator',approvedContractHash:project.validation.hash!,costReviewed:true,requireSpecialist,
+      ...(verificationOnly?{verificationOnly:true}:{})})
+    selection={id:task.id,choice}
+  } finally {io.close()}
+  if(selection.choice==='enqueue') return queueReport(store)
+  const controller=new AbortController()
+  const cancel=()=>controller.abort()
+  process.on('SIGINT',cancel)
+  process.on('SIGTERM',cancel)
+  try {
+    const result=await runScheduler(store,1,controller.signal,selection.id)
+    if(!result.actions.length || result.actions.some(action=>action.error || !['succeeded','awaiting_review'].includes(action.state??''))) process.exitCode=1
+    const task=store.task(selection.id)
+    return {reason:result.reason,actions:result.actions,
+      workspace:store.lookup(task.projectId).validation.contract?.execution?.cwd,delivery:summarizeTask(task)}
+  } finally {
+    process.off('SIGINT',cancel)
+    process.off('SIGTERM',cancel)
+  }
+}
+
+export async function reviewLocalDelivery(store:FactoryStore,id:string) {
+  const task=store.task(id)
+  const run=task.runs.at(-1)
+  assert(task.state==='awaiting_review' && run?.execution,'REVIEW_REQUIRED','Only a task awaiting review can be decided.')
+  const io=terminal()
+  try {
+    const project=store.lookup(task.projectId)
+    stdout.write(JSON.stringify({workspace:project.validation.contract?.execution?.cwd,...summarizeTask(task)},null,2)+'\n')
+    const decision=await io.question('Type approve or reject after reviewing the delivery: ')
+    assert(decision==='approve'||decision==='reject','REVIEW_REQUIRED','No review decision was recorded.')
+    const reason=(await io.question('Review note: ')).trim()
+    return taskStatus(store.reviewManagedTask(id,{projectId:task.projectId,runId:run.id,executionId:run.execution.id,
+      revision:task.revision,decision,reason,reviewer:'operator'}))
+  } finally {io.close()}
+}
+
+export async function reviewStoppedEffects(store:FactoryStore,id:string) {
+  const task=store.task(id)
+  assert(task.claim && store.now()-task.claim.heartbeat>=30000,'CLAIM_NOT_STALE','Review requires a stale execution claim.')
+  const io=terminal()
+  try {
+    stdout.write(JSON.stringify(summarizeTask(task),null,2)+'\n')
+    const reason=(await io.question('Document the filesystem and external effects you reviewed: ')).trim()
+    assert(reason && (await io.question('Type reviewed to authorize guarded reconciliation as a failed execution: '))==='reviewed',
+      'REVIEW_REQUIRED','The execution claim remains held.')
+    return taskStatus(store.reconcileExecution(id,task.revision,true,reason))
+  } finally {io.close()}
+}
+
+export async function reviewSkill(checkout:string, project:string) {
+  const io=terminal()
+  try {
+    const relative=(await io.question('SKILL.md path in the GitHub checkout [SKILL.md]: ')).trim()||'SKILL.md'
+    const candidate=inspectGitHubSkill(checkout,relative)
+    stdout.write(JSON.stringify(candidate,null,2)+'\n')
+    const id=(await io.question('Project skill ID: ')).trim()
+    stdout.write('Import Markdown only into '+path.resolve(project)+'. Select it explicitly when onboarding.\n')
+    assert((await io.question('Approve these exact bytes for the project? Type approve: '))==='approve',
+      'SKILL_APPROVAL','No skill was installed.')
+    return importGitHubSkill(checkout,relative,project,id,candidate.sha256)
+  } finally {io.close()}
+}

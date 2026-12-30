@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { assert, canonical } from './contract.ts'
 import { qualityPolicy } from './quality-policy.ts'
 import { loadReviewedSkills } from './skill-catalogue.ts'
+import { localInputs } from './local-development.ts'
 
 export const operation = 'controlled-native-write'
 export const disposableRoot = fileURLToPath(new URL('../.factory-tmp/', import.meta.url))
@@ -17,7 +18,9 @@ export function controlledLayout(source: string, contract: any) {
   const parent = path.join(base, 'worktrees')
   const work = contract.execution.cwd as string
   const policy = contract.controlled_native
-  assert(path.dirname(base) === path.resolve(disposableRoot) && /^native-test-[a-z0-9-]{4,40}$/.test(path.basename(base)) &&
+  const local=contract.verification?.version===3
+  assert(path.dirname(base) === path.resolve(disposableRoot) &&
+    (local ? /^native-local-[a-z0-9-]{4,40}$/ : /^native-test-[a-z0-9-]{4,40}$/).test(path.basename(base)) &&
     source === path.join(base, 'source') && path.dirname(work) === parent && /^[a-z0-9-]{1,40}$/.test(path.basename(work)) &&
     [base, source, control, scratch, sibling, parent, work].every(dir => canonical(dir) === dir) &&
     contract.project.repository?.vcs === 'git' && contract.project.repository.remote_identity === null &&
@@ -25,15 +28,23 @@ export function controlledLayout(source: string, contract: any) {
     contract.isolation.max_concurrent_runs === 1 && contract.isolation.resources.length === 0 &&
     contract.reporting.state_root === path.join(control, 'records') &&
     contract.reporting.artifact_root === path.join(control, 'artifacts') &&
-    contract.security.data_classification === 'synthetic' && contract.security.network_policy.loopback.ports.length === 0 &&
+    contract.security.data_classification === (local?'trusted-local':'synthetic') && contract.security.network_policy.loopback.ports.length === 0 &&
     JSON.stringify([...contract.security.write_roots].sort()) ===
       JSON.stringify([parent, contract.reporting.state_root, contract.reporting.artifact_root].sort()) &&
     (contract.verification || contract.commands.length === 0) && contract.tools.length === 1 && contract.limits.max_repair_cycles <= 1 &&
-    contract.limits.max_run_seconds <= 300 && !contract.reporting.external_notifications_authorized &&
+    contract.limits.max_run_seconds <= (local?3600:300) && !contract.reporting.external_notifications_authorized &&
     ['disabled', 'conditional'].includes(contract.expertise.delegation.mode) &&
     contract.expertise.delegation.max_concurrent_agents <= 2 &&
     (contract.skill_catalogue || !contract.expertise.skills.some((skill: any) => skill.required)),
     'ISOLATED_EXECUTION_UNSUPPORTED', 'Controlled native writes require an approved synthetic local worktree and bounded contract.')
+  if (local) {
+    assert(policy.writes.length===0 && policy.checks.length===0 && qualityPolicy(contract).length>0,
+      'QUALITY_BINDING','Local projects require reviewed command gates and separate directory scope.')
+    const writeDirectories=localInputs(contract,source,work)
+    if (contract.skill_catalogue) loadReviewedSkills(contract, source, work,
+      contract.expertise.skills.filter((skill:any)=>skill.required).map((skill:any)=>skill.id))
+    return {base,source,work,control,scratch,sibling,writeDirectories,targetPaths:[] as string[]}
+  }
   const targetPaths = policy.writes.map((entry: any) => entry.path as string)
   assert(targetPaths.length > 0 && targetPaths.length <= 8 && new Set(targetPaths.map(file => file.toLowerCase())).size === targetPaths.length &&
     targetPaths.every(file => /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(file) &&
@@ -54,5 +65,5 @@ export function controlledLayout(source: string, contract: any) {
     contract.execution.result_gate !== null, 'EXECUTION_GATES', 'Every approved edit needs a deterministic SHA-256 gate.')
   if (contract.skill_catalogue) loadReviewedSkills(contract, source, work,
     contract.expertise.skills.filter((skill: any) => skill.required).map((skill: any) => skill.id))
-  return { base, source, work, control, scratch, sibling, targetPaths }
+  return { base, source, work, control, scratch, sibling, targetPaths, writeDirectories:[] as string[] }
 }

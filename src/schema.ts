@@ -29,7 +29,7 @@ const object = (properties: Record<string, Schema>): Schema =>
   ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
 const execution = object({
   tool_id: string, cwd: string, sandbox: choice('read-only', 'workspace-write'), approval: choice('never'),
-  timeout_seconds: integer(1, 300), schema_file: string, result_gate: nullable(string)
+  timeout_seconds: integer(1, 3600), schema_file: string, result_gate: nullable(string)
 })
 const status = choice('verified', 'unconfigured', 'experimental', 'install-required', 'unknown')
 const controlledNative = object({
@@ -106,6 +106,9 @@ export const contractSchema = {
       checks: array(object({ op: choice('click', 'tab', 'space', 'focus', 'visible', 'count', 'text'),
         target: string, expected: nullable({ anyOf: [string, integer(0, 1000), bool] }) })),
       review: bool
+    }), object({
+      version: {const:3}, write_directories: strings,
+      reviewed_files: array(object({path:string,sha256:string})), review: bool
     })] },
     skill_catalogue: array(object({
       id: string, scope: choice('project', 'shared'), revision: string, file: string,

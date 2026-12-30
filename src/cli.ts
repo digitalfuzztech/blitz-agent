@@ -6,6 +6,7 @@ import { FactoryStore } from './store.ts'
 import { executeTask, summarizeTask, taskStatus } from './execute.ts'
 import { requireIsolatedExecution } from './execution-readiness.ts'
 import { queueReport, runScheduler } from './scheduler.ts'
+import { onboard, develop, reviewLocalDelivery, reviewSkill, reviewStoppedEffects } from './operator-workflow.ts'
 
 function payload(filename: string | undefined) {
   assert(filename, 'USAGE', 'Provide a JSON input file path, or - for standard input.')
@@ -18,22 +19,31 @@ const [group, command, arg, extra, ...rest] = process.argv.slice(2)
 let store: FactoryStore | undefined
 try {
   let result: unknown
-  const key = [group, command].filter(Boolean).join(' ')
+  const key = group==='develop'?'develop':[group, command].filter(Boolean).join(' ')
   const arities: Record<string, number[]> = {
     schema: [0], 'project add': [1, 2], 'project list': [0], 'project get': [1],
     'project remove': [1], 'task add': [1], 'task list': [0, 1], 'task get': [1],
     'task claim': [2], 'task transition': [2], 'task heartbeat': [2], 'task stale': [0], 'task recover': [2],
     'task execute': [2], 'task reconcile': [2], 'task resume-quality': [2], 'task review': [2],
     'workflow run': [2], 'workflow verify': [2],
-    'queue add': [2], 'queue status': [0], 'scheduler run': [0, 1], 'scheduler stop': [0]
+    'queue add': [2], 'queue status': [0], 'scheduler run': [0, 1], 'scheduler stop': [0],
+    'project onboard':[1], 'project new':[1], 'project verify':[1], 'task review-guided':[1],
+    'skill import':[2], 'task review-effects':[1], develop:[0,1]
   }
-  assert(rest.length === 0 && Object.hasOwn(arities, key) &&
+  assert(rest.length === 0 && (group!=='develop'||extra===undefined) && Object.hasOwn(arities, key) &&
     arities[key].includes([arg, extra].filter(value => value !== undefined).length),
   'USAGE', 'See README.md for factory commands and arguments.')
   if (key === 'schema') result = contractSchema
   else {
     store = new FactoryStore(fileURLToPath(new URL('../.factory-state/', import.meta.url)))
     switch (key) {
+      case 'project onboard': result=await onboard(store,arg!); break
+      case 'project new': result=await onboard(store,arg!,true); break
+      case 'project verify': result=await develop(store,arg,undefined,true); break
+      case 'task review-guided': result=await reviewLocalDelivery(store,arg!); break
+      case 'task review-effects': result=await reviewStoppedEffects(store,arg!); break
+      case 'skill import': result=await reviewSkill(arg!,extra!); break
+      case 'develop': result=await develop(store,command,arg); break
       case 'project add': result = store.register(arg, extra); break
       case 'project list': result = store.listProjects(); break
       case 'project get': result = store.lookup(arg); break

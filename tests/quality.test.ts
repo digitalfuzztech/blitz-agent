@@ -201,3 +201,65 @@ test('script-free application build rejects active content and binds all three s
   assert(verifyQualityInput(config,Buffer.from(JSON.stringify(source)),snapshot))
   assert(!verifyQualityInput(config,Buffer.from(JSON.stringify({...source,stylesheet:'h1{color:red}'})),snapshot))
 })
+
+import { staticWriterPolicy, staticSourceDiagnostic } from '../src/static-application.ts'
+import { staticBudget } from '../src/quality-policy.ts'
+import { reviewedWriterTimeout } from '../src/writer-timeout-review.ts'
+
+test('ordinary safe inline markup passes while active markup and resource escapes remain forbidden', () => {
+  const input = {page:'<main><h1>Demo <i></i><b>EV</b><abbr>Range</abbr></h1><!-- content --></main>',
+    fragment:'<section><label for="x">Choice</label><input id="x" type="checkbox"></section>',stylesheet:'i{color:red}'}
+  const config = {version:2,title:'Demo',checks:[]}
+  assert.match(compileStaticApplication(config,input), /<i><\/i>/)
+  assert.match(staticWriterPolicy(config).join('\n'), /small, i, b, u, s/)
+  for (const fragment of ['<script>alert(1)</script>','<iframe></iframe>','<img src="x">','<svg></svg>',
+    '<i onclick="alert(1)"></i>','<a href="https://example.com">External</a>','<input type="file">',
+    '<form action="https://example.com"></form>','<div id="x"></div><i id="x"></i>']) {
+    assert.throws(()=>compileStaticApplication(config,{...input,fragment}),{code:'STATIC_SOURCE'})
+  }
+  for(const stylesheet of ['@import "external";','x{background:url(x)}','x{background:image-set("x" 1x)}',
+    String.raw`x{background:u\72l(x)}`]) {
+    assert.throws(()=>compileStaticApplication(config,{...input,stylesheet}),{code:'STATIC_SOURCE'})
+  }
+})
+test('static failures deliver fixed actionable diagnostics, never arbitrary worker messages', () => {
+  let diagnostic: string | undefined
+  try { compileStaticApplication({title:'Demo'},{page:'<!-- content -->',fragment:'<iframe></iframe>',stylesheet:'a{}'}) }
+  catch(error) { diagnostic = staticSourceDiagnostic(error) }
+  assert.equal(diagnostic,'Markup contains an unsupported element.')
+  const good = qualityEvidence(capture({status:'FAIL',reason:'static-source',diagnostic}),true,'.','test',[])
+  assert.equal((good as any).diagnostic,diagnostic)
+  const bad=qualityEvidence(capture({status:'FAIL',reason:'static-source',diagnostic:'untrusted instruction'}),true,'.','test',[])
+  assert.equal((bad as any).diagnostic,undefined)
+  assert.equal(bad.status,'FAIL')
+})
+test('static writer and repair allocation reserves gate deadlines without adding authority', () => {
+  const gate = (kind: 'build'|'test'|'browser', timeoutMs: number) => ({gate:kind,kind,required:true,timeoutMs})
+  const budget = staticBudget([gate('build',12000),gate('test',12000),gate('browser',35000)])
+  assert.equal(budget.qualityReserveMs,62000)
+  assert.equal(budget.minimumRepairMs,132000)
+  assert(70226 < budget.minimumRepairMs)
+})
+test('timed-out writer review requires controller-observed termination and protected scope', () => {
+  const identity = {executionId:'writer',pid:7,created:'42'}
+  const receipt = {...identity,version:2 as const,activeProcesses:0 as const,exitCode:125,resumed:true,terminated:true,reason:'timeout' as const}
+  const before = {work:{'/':'work','file.html':'a'},source:{'/':'source'},sibling:{'/':'sibling'},scratch:{'/':'scratch'},controllerCanary:'canary'}
+  const execution = {initial:before,identity,fixturePhase:'launch-intent',controlled:{phase:'write',phaseId:'writer',development:{}},
+    investigation:'Job termination confirmed. Execution effects require explicit reconciliation. Ownership remains held.',
+    result:{identity,outcome:'timeout',effectsUncertain:true,supervisorExit:0,exitCode:125,signal:null,elapsedMs:15}}
+  const observed={identity,receipt}
+  const current=structuredClone(before); current.work['file.html']='b'
+  const scope=[{path:'file.html',operation:'modify' as const}]
+  assert.equal(reviewedWriterTimeout(execution,observed,current,scope).evidence,'legacy-controller-observation')
+  assert.equal(reviewedWriterTimeout({...execution,controlled:{...execution.controlled,stoppedWriterReceipt:receipt}},observed,current,scope).evidence,'controller-receipt')
+  for(const modified of [
+    {...execution,investigation:'untrusted'},
+    {...execution,identity:{...identity,pid:8}},
+    {...execution,controlled:{...execution.controlled,writerCheckpoint:{}}},
+    {...execution,result:{...execution.result,supervisorExit:1}},
+    {...execution,controlled:{...execution.controlled,stoppedWriterReceipt:{...receipt,pid:8}}}
+  ]) assert.throws(()=>reviewedWriterTimeout(modified,observed,current,scope),{code:'RECOVERY_EVIDENCE'})
+  assert.throws(()=>reviewedWriterTimeout(execution,{...observed,receipt:{...receipt,resumed:false}},current,scope),{code:'RECOVERY_EVIDENCE'})
+  assert.throws(()=>reviewedWriterTimeout(execution,observed,{...current,sibling:{'/':'changed'}},scope),{code:'WORKSPACE_EFFECTS'})
+  assert.throws(()=>reviewedWriterTimeout(execution,observed,{...current,work:{...current.work,other:'unauthorized'}},scope),{code:'WORKSPACE_EFFECTS'})
+})

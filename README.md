@@ -14,6 +14,27 @@ The `schema` command emits the full JSON Schema for `factory.project.json`. Two 
 
 ## Controlled workflow
 
+### Trusted local projects
+
+Use the same CLI from the PhpStorm terminal. The guided adapter supports small, dependency-free Node.js projects with source under `src`, `app` or `lib` and reviewed tests in a separate folder.
+
+```powershell
+node src/cli.ts project onboard <path>
+node src/cli.ts project new <new-path>
+node src/cli.ts develop <project-id> "Describe the change and its acceptance criteria"
+node src/cli.ts queue status
+node src/cli.ts task get <task-id>
+node src/cli.ts task review-guided <task-id>
+```
+
+Choose `onboard` for an existing project or `new` for a Node starter. Review the files, write directories, commands and budget printed by the prompt. Blitz creates and registers a disposable copy and Git worktree, leaving the source project intact. For each development task, review the scope and choose `run` or `enqueue`. The terminal accepts the dedicated temporary authentication-home path as input or from the session's `BLITZ_AUTH_HOME`. The scheduler holds one active claim. A stale claim with unresolved effects blocks dispatch.
+
+`project verify <project-id>` runs permission diagnostics and reviewed gates without a model request. Reviewed direct Node commands include syntax checks, the Node test runner, and an approved build entry. Build scripts can send named artifacts to `FACTORY_GATE_OUTPUT`. The controller retains receipt, test count, artifact hashes and observed changes. Open the reported worktree in PhpStorm or Air and review the delivery there. Generic browser, TypeScript compiler, package installation and npm lifecycle bindings require their own verified adapter. Existing synthetic Edge gates keep their original scope.
+
+To consider a skill from GitHub, review a pinned local checkout and run `node src/cli.ts skill import <checkout> <project-root>`. The prompt displays its HTTPS origin, commit, hash, and Markdown. Approval imports only the selected `SKILL.md` and records provenance. The onboarding prompt separately selects which skills to bind to the project.
+
+`task review-effects <task-id>` is the guarded operator path for an eligible stopped execution. Inspect its retained evidence before making an explicit effects decision. A reviewed timeout can close as failed. A successful writer checkpoint uses the existing quality-only continuation.
+
 Milestone 4 adds approved synthetic quality gates to the same workflow. A contract's `verification` section binds JSON fixture data and expected values to the fixed `factory-node-verifier` executable binding. Commands take exactly one reviewed argument: `build` (validate data and render static HTML), `test` (expected values), or `browser` (fixed disclosure renderer, interaction and layout). The verifier parses the project input as data. Browser checks use pinned Edge in a temporary profile with objective assertions and PNG evidence. The existing b403 managed acceptance completed after a reviewed quality-only recovery (no additional model requests); historical b401 and b402 remain failed after reviewed recovery. See [Milestone 4 closeout](docs/milestone-4-closeout.md) for the actual evidence. See the [execution report](docs/execution-engine-report.md).
 
 Optional `skill_catalogue` entries index provenance, approval status, revision, integrity, scope, compatibility, and permissions. The controller explicitly copies selected approved instructions into the writer input. It does not attest that the native skill picker was used.

@@ -1,0 +1,6 @@
+Read the approved project instructions, plan within this turn, and implement as the only writer. Do not delegate.
+Requirement: Add a summary command reporting positive-stock product count and total units while preserving list. Keep the existing CLI JSON interface. Change only application files under src and honor the reviewed acceptance tests.
+Approved app directories: ["src"]. Create, change or delete app files only inside them. Do not change checks, tooling or instructions, use Git or external integrations.
+
+
+Return the structured result after implementing. The controller will independently verify all gates.

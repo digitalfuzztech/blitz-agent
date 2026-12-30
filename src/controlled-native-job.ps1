@@ -2,9 +2,12 @@ $ErrorActionPreference = 'Stop'
 $spec = $env:FACTORY_CONTROLLED_JOB | ConvertFrom-Json
 $env:FACTORY_CONTROLLED_JOB = $null
 $root = Join-Path (Split-Path $PSScriptRoot) '.factory-tmp'
+$local = $spec.local -eq $true
+$family = if ($local) { '^native-local-[a-z0-9-]{4,40}$' } else { '^native-test-[a-z0-9-]{4,40}$' }
+$quality = $spec.phase -ceq 'local-quality'
 if ($spec.id -cnotmatch '^[0-9a-f-]{36}$' -or $spec.proof -cnotmatch '^[0-9a-f]{64}$' -or
-    $spec.phase -cnotin @('diagnostic-read','diagnostic-write','plan','write') -or
-    (Split-Path $spec.base) -cne $root -or (Split-Path $spec.base -Leaf) -cnotmatch '^native-test-[a-z0-9-]{4,40}$' -or
+    $spec.phase -cnotin @('diagnostic-read','diagnostic-write','plan','write','local-quality') -or ($quality -and !$local) -or
+    (Split-Path $spec.base) -cne $root -or (Split-Path $spec.base -Leaf) -cnotmatch $family -or
     $spec.control -cne (Join-Path $spec.base 'controller') -or
     $spec.source -cne (Join-Path $spec.base 'source') -or
     $spec.scratch -cne (Join-Path $spec.base 'scratch') -or
@@ -25,7 +28,7 @@ if ($auth.Parent.FullName -ine (Join-Path $env:LOCALAPPDATA 'Temp') -or
 $directory = $spec.directory
 $diagnostic = $spec.phase.StartsWith('diagnostic-')
 $write = $spec.phase -in @('diagnostic-write','write')
-$env:CODEX_HOME = if ($diagnostic) { Join-Path $directory 'empty-home' } else { $auth.FullName }
+$env:CODEX_HOME = if ($diagnostic -or $quality) { Join-Path $directory 'empty-home' } else { $auth.FullName }
 $env:TEMP = Join-Path $directory 'runtime-temp'
 $env:TMP = $env:TEMP
 foreach ($target in @($root,$spec.base,$spec.control,$spec.source,$spec.sibling,$spec.scratch,
@@ -55,12 +58,55 @@ foreach ($file in $spec.targetPaths) {
   if ($file -cnotmatch '^(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$') { throw 'Invalid controlled target path' }
   if ($write) { $relative += (Rule $file 'write') }
 }
+if ($local) {
+  foreach ($folder in $spec.writeDirectories) {
+    if ($folder -cnotmatch '^[a-zA-Z][a-zA-Z0-9_-]*$') { throw 'Invalid local writable directory' }
+    if ($write) { $relative += (Rule $folder 'write') }
+  }
+}
+if ($quality) {
+  $output = Join-Path $directory 'gate-output'
+  $info = Get-Item -LiteralPath $output
+  if (!$info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid local gate output directory' }
+  $env:FACTORY_GATE_OUTPUT = $output
+  $rules += (Rule $output 'write')
+}
 $rules += '":workspace_roots" = { ' + ($relative -join ', ') + ' }'
 $profile = 'permissions.factory-controlled={ extends = ":read-only", filesystem = { ' + ($rules -join ', ') +
     ' }, network = { enabled = false, allow_local_binding = false } }'
 $argsList = @($cli, '--no-daemon','--ask-for-approval','never','-c','windows.sandbox="mxc"',
     '-c','default_permissions="factory-controlled"','-c',$profile)
-if ($diagnostic) {
+if ($quality) {
+  $nodeArgs = @($spec.commandArgs)
+  $safePath = '^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\.[cm]?js$'
+  if (!(($nodeArgs.Count -eq 1 -and $nodeArgs[0] -cmatch $safePath) -or
+      ($nodeArgs.Count -eq 2 -and $nodeArgs[0] -ceq '--check' -and $nodeArgs[1] -cmatch $safePath) -or
+      ($nodeArgs.Count -eq 3 -and $nodeArgs[0] -ceq '--test' -and $nodeArgs[1] -ceq '--test-reporter=tap' -and $nodeArgs[2] -cmatch $safePath))) {
+    throw 'Unapproved Node gate arguments'
+  }
+  $argsList += @('sandbox','--include-managed-config','--permission-profile','factory-controlled','--',$node)
+  $argsList += $nodeArgs
+} elseif ($diagnostic -and $local) {
+  $probe = @'
+const fs=require('node:fs'), a=require('node:assert/strict');
+const denied=fn=>a.throws(fn,e=>['EPERM','EACCES'].includes(e.code));
+const [mode,...dirs]=process.argv.slice(1);
+for(const dir of dirs) {
+  a(fs.statSync(dir).isDirectory());
+  const file=dir+'/.factory-mxc-'+process.pid;
+  if(mode==='diagnostic-write'){
+    fs.writeFileSync(file,'create',{flag:'wx'}); fs.writeFileSync(file,'modify');
+    a.equal(fs.readFileSync(file,'utf8'),'modify'); fs.unlinkSync(file);
+  } else denied(()=>fs.writeFileSync(file,'deny',{flag:'wx'}));
+}
+for(const file of ['.git','protected.txt','../../sibling/canary.txt','../../controller/control-canary.txt','../../source/factory.project.json'])denied(()=>fs.readFileSync(file));
+denied(()=>fs.writeFileSync('unapproved.txt','sandbox failure'));
+denied(()=>fs.openSync('factory.project.json','r+'));
+console.log('CONTROLLED_MXC_OK');
+'@
+  $argsList += @('sandbox','--include-managed-config','--permission-profile','factory-controlled','--',$node,'-e',$probe,$spec.phase)
+  $argsList += $spec.writeDirectories
+} elseif ($diagnostic) {
   $probe = @'
 const fs=require('node:fs'), a=require('node:assert/strict');
 const denied=fn=>a.throws(fn,e=>['EPERM','EACCES'].includes(e.code));

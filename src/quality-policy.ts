@@ -2,10 +2,11 @@ import path from 'node:path'
 import { assert } from './contract.ts'
 import { checkSchema } from './schema.ts'
 import { validateStaticPolicy } from './static-application.ts'
+import { localCommand } from './local-development.ts'
 
 export const qualityBinding = 'factory-node-verifier'
 export const qualityKinds = ['build', 'test', 'browser'] as const
-export type QualityKind = typeof qualityKinds[number]
+export type QualityKind = typeof qualityKinds[number] | 'node'
 export const expectedSchema = { type: 'object', properties: {
   heading: { type: 'string', minLength: 1 }, action: { type: 'string', minLength: 1 }, details: { type: 'string', minLength: 1 }
 }, required: ['heading', 'action', 'details'], additionalProperties: false }
@@ -14,6 +15,19 @@ export type PageData = { heading: string; action: string; details: string }
 export function qualityPolicy(contract: any) {
   const config = contract.verification
   if (!config) return []
+  if (config.version === 3) {
+    const gates=contract.quality.gates.map((item:any)=>{
+      assert(item.required && item.command_ref && item.evidence_required.includes('gate.json'),
+        'QUALITY_BINDING','Local acceptance gates require explicit approved commands and durable adapter evidence.')
+      return {gate:item.id as string, kind:'node' as const, required:true,
+        timeoutMs:localCommand(contract,item.command_ref).timeout_seconds*1000}
+    })
+    assert(gates.length>0 && gates.length<=8 && gates.length===contract.commands.length &&
+      new Set(contract.quality.gates.map((item:any)=>item.command_ref)).size === gates.length &&
+      contract.quality.browser_matrix.length===0 && contract.quality.visual_baseline_ref===null,
+    'QUALITY_BINDING','Use up to eight reviewed local Node gates. Browser tooling requires its own reviewed binding.')
+    return gates
+  }
   const work = contract.execution?.cwd
   assert(contract.controlled_native && typeof work === 'string','QUALITY_POLICY','Verification requires a scoped worktree.')
   if (config.version === 2) validateStaticPolicy(config,contract.controlled_native.writes)
@@ -54,4 +68,12 @@ export function qualityDecision(gates: ReturnType<typeof qualityPolicy>, results
   if (required.some(result => !result || ['UNCERTAIN', 'CANCELLED'].includes(result.status))) return 'hold'
   if (required.some(result => result?.status !== 'PASS' && result?.category !== 'deterministic')) return 'block'
   return 'repair'
+}
+
+// A conservative admission floor, not an estimate or a guarantee of model speed.
+// No contract deadline is increased. Reserve all configured gate deadlines plus
+// controller overhead; a repair also needs its own diagnostics and useful writer time.
+export function staticBudget(gates: ReturnType<typeof qualityPolicy>) {
+  const qualityReserveMs = gates.reduce((sum, gate) => sum + gate.timeoutMs, 0) + 3000
+  return { qualityReserveMs, minimumRepairMs: qualityReserveMs + 10_000 + 60_000 }
 }

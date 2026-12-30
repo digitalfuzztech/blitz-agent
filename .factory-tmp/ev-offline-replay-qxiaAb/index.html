@@ -1,0 +1,240 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-ADpuJ/LOfXXcmF+HqlnHvIMtc3EasNcWEQjbpkr3qVA='; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"><title>EV Discovery Studio</title><style>*{box-sizing:border-box}
+body{margin:auto;width:min(92%,1240px);background:#f6f6f1;color:#132727;font:16px/1.45 Arial,sans-serif}
+header,footer,nav,header strong,.info p{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header,footer{padding:24px 0;flex-wrap:wrap}
+header strong{font-size:20px;letter-spacing:-.8px}
+i{width:29px;height:23px;background:linear-gradient(90deg,#008477 42%,transparent 42% 55%,#008477 55%);transform:skew(-24deg);margin-left:5px}
+nav{gap:28px}
+a,button,summary,label{color:inherit;cursor:pointer;font-weight:600;font-size:15px}
+a{text-decoration:none}
+a:hover,summary:hover,label:hover{text-decoration:underline}
+:focus-visible{outline:3px solid #be4100;outline-offset:4px;box-shadow:0 0 0 4px white}
+.hero{background:#092e30;color:white;display:grid;grid-template-columns:46% 54%;align-items:center;border-radius:22px;overflow:hidden;position:relative}
+.hero>div:first-child{padding:5vw 0 5vw 10%;z-index:1}
+small{font:bold 12px monospace;text-transform:uppercase;letter-spacing:1.4px}
+.hero small{color:#bdfa80}
+h1,h2,h3{margin:0;line-height:1.04;letter-spacing:-.055em}
+h1{margin:24px 0 34px;font-size:clamp(36px,5.4vw,74px)}
+.cta{display:inline-block;background:#bdfa80;color:#102922;padding:15px 24px;border-radius:32px}
+.scene,.art{position:relative;display:grid;place-items:center}
+.scene{height:100%;background:radial-gradient(circle,#277065,transparent 69%);--paint:#bdfa80}
+.scene:before{content:"";position:absolute;width:71%;aspect-ratio:1;border-radius:50%;border:1px solid #96ffbb77;box-shadow:0 0 0 32px #80efa110,0 0 0 64px #80efa110,0 0 0 96px #80efa110}
+.scene .car{width:87%}
+.car{position:relative;width:76%;aspect-ratio:3.25;filter:drop-shadow(0 10px 6px #00171544)}
+.car:before,.car:after,.car span,.car span:after{content:"";position:absolute;inset:0}
+.car:before{background:linear-gradient(#fff9,transparent 22%,transparent 48%,#fff7 50%,transparent 56%,#0004 78%,#102323 79%),var(--paint);clip-path:polygon(0 65%,5% 41%,19% 35%,34% 3%,39% 0,61% 0,79% 34%,96% 46%,100% 60%,99% 79%,90% 86%,4% 86%)}
+.car:after{background:linear-gradient(81deg,#13272e 38%,var(--paint) 39% 41%,#345158 42%,#0a2028 83%);inset:6% 25% 64% 25%;clip-path:polygon(0 100%,21% 0,70% 0,100% 100%)}
+.car span{z-index:1;background:radial-gradient(circle closest-side,#abc 12%,#15262a 14% 48%,#cad3d2 50% 60%,#101b20 62% 98%,transparent) 12% 100% / 16% 51% no-repeat}
+.car span:after{background:inherit;transform:scaleX(-1)}
+.city .car{aspect-ratio:2.8;width:68%}
+.suv .car{aspect-ratio:2.9}
+.suv .car:before{clip-path:polygon(0 56%,8% 0,60% 0,78% 33%,98% 39%,100% 80%,2% 86%)}
+.touring .car,.car.touring{aspect-ratio:3.65}
+section[id]{padding:48px 0}
+h2{font-size:clamp(32px,3.4vw,46px)}
+h2+p{color:#475958;margin:10px 0 22px}
+form{display:flex;flex-wrap:wrap;gap:14px 28px;padding:20px 0;border-block:1px solid #bdcac5;align-items:end;margin-bottom:28px}
+fieldset{margin:0;padding:0;border:none;min-width:0}
+legend{font-weight:bold;padding:0}
+label{display:inline-flex;align-items:center;gap:7px;min-height:36px;font-size:14px}
+fieldset label{margin-right:9px;font-weight:400}
+input{margin:0;width:18px;height:18px;accent-color:#00675d;cursor:pointer}
+button{background:none;padding:8px 14px;border:1px solid;border-radius:22px}
+button:hover{background:#d8eee6}
+.grid,.units{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:start}
+article{background:white;border-radius:16px;border:1px solid #dde3df}
+.art{aspect-ratio:2;border-radius:15px 15px 0 0;background:color-mix(in srgb,var(--paint) 19%,white)}
+.art small{position:absolute;left:20px;top:15px}
+.art .car{margin-top:8%}
+.vehicle:nth-child(1){--paint:#eb6436}
+.vehicle:nth-child(2){--paint:#4587cd}
+.vehicle:nth-child(3){--paint:#149381}
+.vehicle:nth-child(4){--paint:#df9d23}
+.vehicle:nth-child(5){--paint:#8375ca}
+.vehicle:nth-child(6){--paint:#c04362}
+.info,.compare-unit{padding:22px}
+h3{font-size:26px}
+details{border-block:1px solid #dde3df;margin-bottom:10px;padding:12px 0}
+details div{margin-top:10px}
+#compare,footer{border-top:1px solid #bdcac5}
+.units{margin-top:22px;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr))}
+.compare-unit label{color:#00675d;text-decoration:underline}
+#empty,.compare-unit,
+main:has(input[type="checkbox"]:checked) #compare>p,
+form:has(#category-city:checked)~.grid .vehicle:not(.city),
+form:has(#category-suv:checked)~.grid .vehicle:not(.suv),
+form:has(#category-touring:checked)~.grid .vehicle:not(.touring),
+form:has(#price-value:checked)~.grid .vehicle:not(.value),
+form:has(#price-high:checked)~.grid .vehicle:not(.high),
+form:has(#range-long:checked)~.grid .vehicle:not(.long),
+form:has(#range-short:checked)~.grid .vehicle:not(.short){display:none}
+form:has(#category-city:checked):has(#range-long:checked,#price-high:checked)~#empty,
+form:has(#category-suv:checked,#category-touring:checked,#range-long:checked):has(#price-value:checked)~#empty,
+form:has(#category-touring:checked):has(#range-short:checked)~#empty,
+main:has(#pick-1:checked) #compare-1,
+main:has(#pick-2:checked) #compare-2,
+main:has(#pick-3:checked) #compare-3,
+main:has(#pick-4:checked) #compare-4,
+main:has(#pick-5:checked) #compare-5,
+main:has(#pick-6:checked) #compare-6{display:block}
+@media(max-width:950px){
+.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:720px){
+.hero,.grid{grid-template-columns:100%}
+.hero>div:first-child{padding:32px 24px 0}
+h1{font-size:clamp(35px,11vw,58px);margin:18px 0}
+.scene{aspect-ratio:2.2;height:auto;width:100%}
+.scene:before{width:49%}
+section[id]{padding:32px 0}
+form,fieldset{width:100%}
+fieldset label{min-height:42px}
+.units{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.compare-unit{font-size:14px;padding:12px}
+.compare-unit h3{font-size:19px}
+}
+</style></head><body><header id="top">
+  <strong><i></i> EV Discovery Studio</strong>
+  <nav><a id="jump" href="#catalogue">Vehicles</a><a href="#compare">Compare</a></nav>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <small>Electric vehicle guide &nbsp; / &nbsp; 01</small>
+      <h1>Find your<br>electric match.</h1>
+      <a class="cta" href="#catalogue">Browse vehicles &nbsp; &darr;</a>
+    </div>
+    <div class="scene" aria-hidden="true"><div class="car touring"><span></span></div></div>
+  </section>
+  <section id="catalogue">
+<h2>Vehicle catalogue</h2>
+<p>All figures are fictional demo estimates. Prices in USD.</p>
+<form>
+<fieldset><legend>Category</legend>
+  <label for="category-all"><input type="radio" name="category" id="category-all" value="all" checked="checked">All</label>
+  <label for="category-city"><input type="radio" name="category" id="category-city" value="city">City</label>
+  <label for="category-suv"><input type="radio" name="category" id="category-suv" value="suv">SUV</label>
+  <label for="category-touring"><input type="radio" name="category" id="category-touring" value="touring">Touring</label>
+</fieldset>
+<fieldset><legend>Price</legend>
+  <label for="price-any"><input type="radio" name="price" id="price-any" value="any" checked="checked">Any</label>
+  <label for="price-value"><input type="radio" name="price" id="price-value" value="value">Under USD 42,000</label>
+  <label for="price-high"><input type="radio" name="price" id="price-high" value="high">USD 42,000 and above</label>
+</fieldset>
+<fieldset><legend>Range</legend>
+  <label for="range-any"><input type="radio" name="range" id="range-any" value="any" checked="checked">Any</label>
+  <label for="range-long"><input type="radio" name="range" id="range-long" value="long">300 mi and above</label>
+  <label for="range-short"><input type="radio" name="range" id="range-short" value="short">Below 300 mi</label>
+</fieldset>
+<button type="reset" id="reset">Reset filters</button>
+</form>
+<p id="empty">No vehicles match. Reset filters to see all six.</p>
+<div class="grid">
+<article class="vehicle city value short">
+  <div class="art"><small>01 / City</small><div class="car" aria-hidden="true"><span></span></div></div>
+  <div class="info">
+    <h3>Volt Finch</h3>
+    <p>$32,900 <strong>225 mi est.</strong></p>
+    <details><summary id="details-1">Technical specs</summary>
+      <div id="spec-1">Battery 52 kWh<br>DC peak 125 kW</div>
+    </details>
+    <label for="pick-1"><input type="checkbox" id="pick-1">Compare Volt Finch</label>
+  </div>
+</article>
+<article class="vehicle city value short">
+  <div class="art"><small>02 / City</small><div class="car" aria-hidden="true"><span></span></div></div>
+  <div class="info">
+    <h3>Aero Kite</h3>
+    <p>$38,900 <strong>265 mi est.</strong></p>
+    <details><summary id="details-2">Technical specs</summary>
+      <div id="spec-2">Battery 61 kWh<br>DC peak 150 kW</div>
+    </details>
+    <label for="pick-2"><input type="checkbox" id="pick-2">Compare Aero Kite</label>
+  </div>
+</article>
+<article class="vehicle suv high long">
+  <div class="art"><small>03 / SUV</small><div class="car" aria-hidden="true"><span></span></div></div>
+  <div class="info">
+    <h3>Summit Rift</h3>
+    <p>$49,500 <strong>315 mi est.</strong></p>
+    <details><summary id="details-3">Technical specs</summary>
+      <div id="spec-3">Battery 80 kWh<br>DC peak 180 kW</div>
+    </details>
+    <label for="pick-3"><input type="checkbox" id="pick-3">Compare Summit Rift</label>
+  </div>
+</article>
+<article class="vehicle suv high short">
+  <div class="art"><small>04 / SUV</small><div class="car" aria-hidden="true"><span></span></div></div>
+  <div class="info">
+    <h3>Canyon Eight</h3>
+    <p>$46,900 <strong>280 mi est.</strong></p>
+    <details><summary id="details-4">Technical specs</summary>
+      <div id="spec-4">Battery 74 kWh<br>DC peak 170 kW</div>
+    </details>
+    <label for="pick-4"><input type="checkbox" id="pick-4">Compare Canyon Eight</label>
+  </div>
+</article>
+<article class="vehicle touring high long">
+  <div class="art"><small>05 / Touring</small><div class="car" aria-hidden="true"><span></span></div></div>
+  <div class="info">
+    <h3>Meridian GT</h3>
+    <p>$57,900 <strong>360 mi est.</strong></p>
+    <details><summary id="details-5">Technical specs</summary>
+      <div id="spec-5">Battery 92 kWh<br>DC peak 230 kW</div>
+    </details>
+    <label for="pick-5"><input type="checkbox" id="pick-5">Compare Meridian GT</label>
+  </div>
+</article>
+<article class="vehicle touring high long">
+  <div class="art"><small>06 / Touring</small><div class="car" aria-hidden="true"><span></span></div></div>
+  <div class="info">
+    <h3>Aurora Arc</h3>
+    <p>$62,900 <strong>390 mi est.</strong></p>
+    <details><summary id="details-6">Technical specs</summary>
+      <div id="spec-6">Battery 106 kWh<br>DC peak 250 kW</div>
+    </details>
+    <label for="pick-6"><input type="checkbox" id="pick-6">Compare Aurora Arc</label>
+  </div>
+</article>
+</div>
+</section>
+<section id="compare">
+<h2>Compare vehicles</h2>
+<p>Select vehicles in the catalogue to compare their specs.</p>
+<div class="units">
+<article class="compare-unit" id="compare-1">
+  <h3>Volt Finch</h3>
+  <p>City &middot; $32,900<br>225 mi est.<br>52 kWh battery<br>125 kW DC peak</p>
+  <label id="remove-1" for="pick-1">Remove &times;</label>
+</article>
+<article class="compare-unit" id="compare-2">
+  <h3>Aero Kite</h3>
+  <p>City &middot; $38,900<br>265 mi est.<br>61 kWh battery<br>150 kW DC peak</p>
+  <label id="remove-2" for="pick-2">Remove &times;</label>
+</article>
+<article class="compare-unit" id="compare-3">
+  <h3>Summit Rift</h3>
+  <p>SUV &middot; $49,500<br>315 mi est.<br>80 kWh battery<br>180 kW DC peak</p>
+  <label id="remove-3" for="pick-3">Remove &times;</label>
+</article>
+<article class="compare-unit" id="compare-4">
+  <h3>Canyon Eight</h3>
+  <p>SUV &middot; $46,900<br>280 mi est.<br>74 kWh battery<br>170 kW DC peak</p>
+  <label id="remove-4" for="pick-4">Remove &times;</label>
+</article>
+<article class="compare-unit" id="compare-5">
+  <h3>Meridian GT</h3>
+  <p>Touring &middot; $57,900<br>360 mi est.<br>92 kWh battery<br>230 kW DC peak</p>
+  <label id="remove-5" for="pick-5">Remove &times;</label>
+</article>
+<article class="compare-unit" id="compare-6">
+  <h3>Aurora Arc</h3>
+  <p>Touring &middot; $62,900<br>390 mi est.<br>106 kWh battery<br>250 kW DC peak</p>
+  <label id="remove-6" for="pick-6">Remove &times;</label>
+</article>
+</div>
+</section>
+
+</main>
+<footer>EV Discovery Studio <a href="#top">Back to top &uarr;</a></footer>
+</body></html>

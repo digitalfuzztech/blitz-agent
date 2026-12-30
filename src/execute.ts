@@ -13,10 +13,11 @@ export async function executeTask(store: FactoryStore, id: string, input: {
 export function summarizeTask(task: ReturnType<FactoryStore['task']>) {
   return {
     id: task.id, projectId: task.projectId, state: task.state, ownershipHeld: !!task.claim,
-    revision: task.revision, repairs: task.repairs, transitions: task.events,
+    revision: task.revision, repairs: task.repairs, elapsedMs: task.elapsedMs, transitions: task.events,
     executions: task.runs.map(run => {
       const execution = run.execution
-      return { id: execution?.id, runId: run.id, review: run.review, result: execution?.result, phases: execution?.controlled?.phases,
+      return { id: execution?.id, runId: run.id, artifactRoot: execution?.directory,
+        review: run.review, result: execution?.result, phases: execution?.controlled?.phases,
         plan: execution?.controlled?.development, skills: execution?.controlled?.skills,
         investigation: execution?.investigation, evidence: run.evidence }
     })

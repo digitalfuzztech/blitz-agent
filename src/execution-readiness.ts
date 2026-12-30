@@ -5,6 +5,7 @@ import { assert, canonical, contains } from './contract.ts'
 import { digest, PINNED_CLI, PINNED_VERSION } from './execution-adapter.ts'
 import { operation as writeOperation, requireNativeSpecimen } from './native-acceptance-policy.ts'
 import { operation as controlledOperation, controlledLayout } from './controlled-policy.ts'
+import { localOperation } from './local-development.ts'
 
 function directory(value: string) {
   const resolved = canonical(value)
@@ -58,7 +59,7 @@ export function executionConfiguration(root: string, contract: any) {
   const writableExecution = config.sandbox === 'workspace-write'
   const layout = contract.controlled_native && writableExecution ? controlledLayout(root, contract) : null
   if (writableExecution && !layout) requireNativeSpecimen(root, contract)
-  const operation = layout ? controlledOperation : writableExecution ? writeOperation : 'structured-codex-probe'
+  const operation = layout ? (layout.writeDirectories.length ? localOperation : controlledOperation) : writableExecution ? writeOperation : 'structured-codex-probe'
   const binding = contract.tools.find((tool: any) => tool.id === config.tool_id)
   assert(binding?.kind === 'codex-cli' && binding.status === 'verified' && binding.version === PINNED_VERSION &&
     binding.executable_or_integration_ref === PINNED_CLI && binding.permitted_operations.includes(operation),
@@ -72,7 +73,8 @@ export function executionConfiguration(root: string, contract: any) {
   'EXECUTION_POLICY', 'The probe requires the standard ChatGPT provider and no project secrets or remote integrations.')
   assert(contract.stack.prerequisites.length === 0, 'EXECUTION_PREREQUISITES',
     'This adapter only supports self-contained probes. Declared project prerequisites need a verified runner.')
-  assert(config.timeout_seconds <= contract.limits.max_run_seconds, 'EXECUTION_BUDGET', 'Execution timeout exceeds task budget.')
+  assert(config.timeout_seconds <= contract.limits.max_run_seconds &&
+    (operation===localOperation || config.timeout_seconds<=300), 'EXECUTION_BUDGET', 'Execution timeout exceeds this adapter budget.')
   const source = directory(root)
   const cwd = directory(config.cwd)
   const artifacts = directory(contract.reporting.artifact_root)

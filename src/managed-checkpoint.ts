@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
 import { assert } from './contract.ts'
-import { artifactBytes, digest, directoryIdentity, readTermination } from './execution-adapter.ts'
+import { artifactBytes, digest, directoryIdentity, parseWriterFinal, readTermination } from './execution-adapter.ts'
 import type { Capture } from './execution-adapter.ts'
 import { stoppedReadOnlyPlan } from './delegation-evidence.ts'
 import { qualityBuild, verifyQualityInput } from './static-application.ts'
@@ -11,11 +11,12 @@ import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { checkSchema } from './schema.ts'
 import { verifyEffects } from './workspace-effects.ts'
 import { normalizeDevelopmentPlan } from './development-plan.ts'
+import { directoryEffects } from './local-development.ts'
 
 export type ManagedIdentity = { projectId: string; runId: string; executionId: string; revision: number }
 export type WriterCheckpoint = {
   receipt: NonNullable<Capture['receipt']>; verificationHash: string; writerDirectory: string
-  planningExecutionId: string; plannerHash: string
+  planningExecutionId?: string; plannerHash?: string
   budgetMs: number; chargedMs: number; repairs: number
 }
 export type ReviewCheckpoint = { snapshotHash: string; verificationOnly: boolean }
@@ -38,6 +39,14 @@ export function writerEvidence(execution: any, runs: readonly { execution?: any 
     same(result.unexpectedItemTypes, []) && same(result.unexpectedToolNames, []) &&
     same(result.delegation, { spawned: 0, completed: 0, pending: 0 }) && before,
   'RECOVERY_EVIDENCE', 'A durable controller-observed writer checkpoint is required.')
+  if (contract.verification?.version===3 && !checkpoint.planningExecutionId) {
+    const diagnostics=c.phases.slice(0,2)
+    assert(same(diagnostics.map((entry:any)=>entry.phase),['diagnostic-read','diagnostic-write']) &&
+      diagnostics.every((entry:any)=>entry.result?.passed===true && entry.result.unchanged===true &&
+        entry.result.trusted===true && entry.result.supervisorExit===0 && entry.result.receipt?.exitCode===0 &&
+        same(readTermination(phaseDirectory(execution.directory,entry.id)).receipt,entry.result.receipt)),
+    'RECOVERY_EVIDENCE','The ordinary project writer lacks both authenticated permission diagnostics.')
+  } else {
   const planning = runs.find(run => run.execution?.id === checkpoint.planningExecutionId)?.execution
   const planPhases = planning?.controlled?.phases?.slice(0, 3)
   const planner = planPhases?.[2]
@@ -75,6 +84,7 @@ export function writerEvidence(execution: any, runs: readonly { execution?: any 
     ? same(normalizeDevelopmentPlan(rawPlan), c.development)
     : c.development.normalization === undefined && same(rawPlan, c.development.plan),
   'RECOVERY_EVIDENCE', 'Original structured plan changed.')
+  }
   const writer = phaseDirectory(execution.directory, result.identity?.executionId)
   const termination = readTermination(writer)
   assert(directoryIdentity(writer) === checkpoint.writerDirectory &&
@@ -84,7 +94,7 @@ export function writerEvidence(execution: any, runs: readonly { execution?: any 
     digest(artifactBytes(writer, 'response.schema.json')) === execution.schemaHash,
   'RECOVERY_EVIDENCE', 'Original controller-observed writer termination or schema changed.')
   const final = artifactBytes(writer, 'final.json')
-  assert(digest(final) === result.finalHash && !checkSchema(JSON.parse(final.toString('utf8')), schema).length,
+  assert(digest(final) === result.finalHash && !checkSchema(parseWriterFinal(final.toString('utf8'),contract.verification?.version===3), schema).length,
     'RECOVERY_EVIDENCE', 'Original verified writer output changed.')
   const bytes = artifactBytes(writer, 'verification.json')
   const verification = result.verification
@@ -92,7 +102,9 @@ export function writerEvidence(execution: any, runs: readonly { execution?: any 
     verification?.passed === true && verification.executionId === execution.id &&
     verification.contractHash === execution.contractHash && verification.revision === execution.workspaceRevision,
   'RECOVERY_EVIDENCE', 'Persisted writer verification is missing or changed.')
-  const effects = verifyEffects(before.work, current.work, contract.controlled_native.writes)
+  const effects = contract.verification?.version===3 ?
+    directoryEffects(before.work,current.work,contract.verification.write_directories) :
+    verifyEffects(before.work, current.work, contract.controlled_native.writes)
   assert(verification.contentsHash === digest(JSON.stringify(current.work)) && !effects.violations.length &&
     same(verification.changes, effects.changes) && same(verification.violations, effects.violations) &&
     same(result.workspaceEffects, effects) && equivalentSource(before, current) &&
@@ -128,6 +140,9 @@ export function durableQuality(task: { id: string; projectId: string }, executio
     const input = artifactBytes(directory, 'gate-input.json')
     assert(verifyQualityInput(contract.verification,input,snapshot.work),
       'QUALITY_CHECKPOINT', 'The prior gate ran against a different input.')
+    if (gate.kind==='node') assert(Array.isArray(result.artifacts) && result.artifacts.every(({file,sha256})=>
+      digest(artifactBytes(path.join(directory,'gate-output'),file))===sha256),
+    'QUALITY_CHECKPOINT','A retained Node gate artifact changed.')
     if (gate.kind === 'build' && result.status === 'PASS') {
       const {file,html} = qualityBuild(contract.verification,JSON.parse(input.toString('utf8')))
       const bytes = artifactBytes(directory, file)

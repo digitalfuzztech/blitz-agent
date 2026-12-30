@@ -1,0 +1,26 @@
+{
+  "original": "D:\\Programming\\ai-agentic-development\\.factory-tmp\\blitz-stockroom-input",
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "hash": "b3ebd14ba4b7e350049069743da5f3a48a45e0950ef4ec403a34b2a191f19859"
+    },
+    {
+      "path": "package.json",
+      "hash": "625b6f30852826e2660887eb7e4c8868c4500dc3ff16f1270d6db44fcba11ed9"
+    },
+    {
+      "path": "scripts/build.mjs",
+      "hash": "f51bc29dcb6c8d0bfdf90d0952442ec9102c7a8b56e6ebe4cc800139c5aa031a"
+    },
+    {
+      "path": "src/stockroom.js",
+      "hash": "002f76a0db075ad976f061258eb7895890c8657b467598080c65ab6ded02ffa3"
+    },
+    {
+      "path": "test/stockroom.test.js",
+      "hash": "2495732403c4e39bf6fcfcbe4a087322e415369ae908c665962b0007a72cbd0e"
+    }
+  ],
+  "approvedAt": "2026-12-30T10:59:41.401Z"
+}

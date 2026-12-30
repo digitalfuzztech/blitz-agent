@@ -8,7 +8,7 @@ $worker = Join-Path $PSScriptRoot 'mock-worker.mjs'
 function Quote-Native([string]$value) {
   '"' + ($value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
-if ($spec.mode -cin @('quality-build','quality-test','quality-browser')) {
+if ($spec.mode -cin @('quality-build','quality-test','quality-browser','quality-replay-build','quality-replay-test','quality-replay-browser')) {
   $parent = Split-Path $spec.directory
   if ((Split-Path $parent -Leaf) -cnotmatch '^factory-engine-[a-zA-Z0-9]+$' -or
       $spec.directory -cne (Join-Path $parent $spec.mode) -or
@@ -27,6 +27,18 @@ if ($spec.mode -cin @('quality-build','quality-test','quality-browser')) {
     viewports = @(@{width=1280;height=800},@{width=390;height=844})
   }
   $kind = $spec.mode.Substring(8)
+  if ($spec.mode -clike 'quality-replay-*') {
+    # Only test-mode input data, never an executable or arbitrary argument.
+    $replayFile = Join-Path $spec.directory 'replay-config.json'
+    $entry = Get-Item -LiteralPath $replayFile
+    if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.Length -gt 65536) { throw 'Invalid replay config' }
+    $replay = Get-Content -Raw -LiteralPath $replayFile | ConvertFrom-Json
+    if ($replay.expected.version -ne 2 -or $replay.expected.title -match '[<>&]' -or
+        $replay.expected.checks.Count -gt 52 -or $replay.viewports.Count -lt 2 -or $replay.viewports.Count -gt 3) { throw 'Invalid static replay' }
+    $config.expected = $replay.expected
+    $config.viewports = $replay.viewports
+    $kind = $spec.mode.Substring(15)
+  }
   $arguments = @($node,$worker,$kind,($config | ConvertTo-Json -Depth 10 -Compress))
   $command = ($arguments | ForEach-Object { Quote-Native $_ }) -join ' '
   $files = @($node,$worker)

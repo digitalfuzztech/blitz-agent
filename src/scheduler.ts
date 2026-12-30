@@ -91,7 +91,7 @@ function errorCode(error: unknown) {
   return typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? code : 'FACTORY_ERROR'
 }
 
-export async function runScheduler(store: FactoryStore, maxTasks = 20, signal?: AbortSignal) {
+export async function runScheduler(store: FactoryStore, maxTasks = 20, signal?: AbortSignal, onlyTask?: string) {
   assert(Number.isSafeInteger(maxTasks) && maxTasks >= 1 && maxTasks <= 100,
     'INVALID_INPUT', 'maxTasks must be an integer from 1 through 100.')
   const token = store.startScheduler()
@@ -115,7 +115,7 @@ export async function runScheduler(store: FactoryStore, maxTasks = 20, signal?: 
         break
       }
       const { tasks } = queueReport(store)
-      const task = tasks.find(entry => !attempted.has(entry.id) &&
+      const task = tasks.find(entry => (!onlyTask || entry.id===onlyTask) && !attempted.has(entry.id) &&
         ['quality-recovery-candidate', 'eligible'].includes(entry.scheduling.state))
       if (!task) {
         reason = tasks.some(entry => entry.ownershipHeld) ? 'ownership-held' : 'no-eligible-work'

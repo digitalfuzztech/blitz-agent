@@ -1,0 +1,23 @@
+{
+  "gate": "build",
+  "durationMs": 1021,
+  "receipt": {
+    "executionId": "quality-replay-build",
+    "pid": 42392,
+    "created": "134430831665912947",
+    "version": 2,
+    "activeProcesses": 0,
+    "exitCode": 0,
+    "resumed": true,
+    "terminated": false,
+    "reason": "exited"
+  },
+  "supervisorExit": 0,
+  "status": "PASS",
+  "category": null,
+  "reason": "verified",
+  "build": {
+    "file": "index.html",
+    "sha256": "b85d597cf91e5f3c04f411fb0e5d4edc401fff2b9d7df908aa16380483f91f77"
+  }
+}
