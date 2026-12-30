@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, statSync, lstatSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, lstatSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, canonical, contains, identifier, loadContract, overlaps } from './contract.ts'
@@ -28,7 +28,7 @@ import { packageBuildEvidence, packageRoot } from './package-development.ts'
 import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheckpoint } from './managed-checkpoint.ts'
 import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
 import { verifyQualityInput, staticWriterPolicy } from './static-application.ts'
-import { directoryEffects, localCommand, localOperation } from './local-development.ts'
+import { directoryEffects, localCommand, localOperation, usesLocalPlanning } from './local-development.ts'
 import { reviewedWriterTimeout } from './writer-timeout-review.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
@@ -102,14 +102,16 @@ export class FactoryStore {
   readonly directory: string
   readonly now: () => number
 
-  constructor(directory: string, now = Date.now) {
+  constructor(directory: string, now = Date.now, options: {readOnly?:boolean} = {}) {
     this.now = now
     const absolute = path.resolve(directory)
     const requested = path.join(canonical(path.dirname(absolute), true), path.basename(absolute))
     const resolved = canonical(requested, true)
     assert(contains(requested, resolved) && contains(resolved, requested), 'UNSAFE_STATE_PATH',
       'Factory state directory must not redirect to another location.')
-    mkdirSync(requested, { recursive: true })
+    if(!options.readOnly) mkdirSync(requested, { recursive: true })
+    else assert(existsSync(path.join(requested,'factory.sqlite')),'STATE_NOT_INITIALIZED',
+      'Onboard or register a project to initialize the factory registry.')
     this.directory = canonical(requested)
     const file = path.join(this.directory, 'factory.sqlite')
     for (const name of ['factory.sqlite', 'factory.sqlite-journal', 'factory.sqlite-wal', 'factory.sqlite-shm']) {
@@ -121,9 +123,15 @@ export class FactoryStore {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
     }
-    this.db = new DatabaseSync(file)
+    this.db = new DatabaseSync(file,{readOnly:options.readOnly===true})
     try {
-      this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL')
+      this.db.exec('PRAGMA busy_timeout = 5000')
+      if(options.readOnly) {
+        assert(this.db.prepare('PRAGMA user_version').get()?.user_version===1,
+          'STATE_VERSION','Initialize the registry with an operator write command before inspecting it.')
+        return
+      }
+      this.db.exec('PRAGMA synchronous = FULL')
       this.transaction(() => {
         const { user_version } = this.db.prepare('PRAGMA user_version').get()!
         assert(user_version === 0 || user_version === 1, 'STATE_VERSION', 'Unsupported factory database version.')
@@ -626,8 +634,7 @@ export class FactoryStore {
       verificationOnly, schedulerToken, signal }
     const layout = plan.layout
     const local=plan.policy===localOperation
-    const separatePlan=!local || input.requireSpecialist===true || Boolean(contract.verification?.package_entries &&
-      (contract.expertise.delegation.mode==='conditional' || contract.expertise.skills.some((entry:any)=>!entry.required)))
+    const separatePlan=!local || usesLocalPlanning(contract,input.requireSpecialist)
     const gateDefinitions = qualityPolicy(contract)
     const reserve=gateDefinitions.reduce((sum,gate)=>sum+gate.timeoutMs,0)
     const timePolicy = local ? {qualityReserveMs:reserve+10000,minimumRepairMs:reserve+80000} :
@@ -722,6 +729,7 @@ export class FactoryStore {
             'Return a concise development plan using the response schema. This entire turn is read-only. Do not edit files.',
             `Requirement: ${task.request}`,
             `Read applicable project instructions: ${JSON.stringify(contract.instructions.project_files)}.`,
+            `Declared stack: ${JSON.stringify(contract.stack.components.map(({name}:any)=>name))}. Inspect relevant source before selecting expertise.`,
             `Use exactly these required gate IDs: ${JSON.stringify(planLimits.gates)}. Tool IDs: ${JSON.stringify(planLimits.tools)}.`,
             `Approved ${local?'application directories':'edit paths'} for the later writer: ${JSON.stringify(local?layout.writeDirectories:layout.targetPaths)}. Repair limit: ${planLimits.repairs}.`,
             workItemInstruction,
@@ -763,6 +771,7 @@ export class FactoryStore {
           development ? 'Implement the requirement using the verified plan in dependency order. You are the only writer. Do not delegate.' :
             'Read the approved project instructions, plan within this turn, and implement as the only writer. Do not delegate.',
           `Requirement: ${task.request}`,
+          `Project instructions: ${JSON.stringify([...contract.instructions.project_files,...contract.instructions.architecture_files])}. Read the applicable files first.`,
           local ? `Approved app directories: ${JSON.stringify(layout.writeDirectories)}. Create, change or delete app files only inside them. Do not change checks, tooling or instructions, use Git or external integrations.` :
             `Approved paths: ${JSON.stringify(layout.targetPaths)}. Do not change other files or use Git, network or external integrations.`,
           development ? `Verified planning handoff: ${JSON.stringify(development)}.` : '',
@@ -1385,7 +1394,8 @@ export class FactoryStore {
           const checks = policy ? policy.checks.map((check: { gate: string; path: string; sha256: string }) => ({
             gate: check.gate, passed: current[check.path] === check.sha256
           })) : [{ gate: native.gate, passed: exactBytesGate(artifactBytes(native.work, native.target), native.expected) }]
-          const inlinePlanning=plan.policy===localOperation && !execution.controlled?.requireSpecialist
+          const inlinePlanning=plan.policy===localOperation &&
+            !usesLocalPlanning(project.validation.contract,execution.controlled?.requireSpecialist)
           if (policy && !inlinePlanning) assert(execution.controlled?.development, 'DEVELOPMENT_PLAN', 'Implementation needs completed planning evidence.')
           const passed = writeVerificationPassed(checks, policy, isDeepStrictEqual(effects.changes, native.scope))
           assert(isDeepStrictEqual(current, manifest(layout.work)),

@@ -1,6 +1,6 @@
 # Blitz Agent development factory
 
-Blitz Agent provides a local project registry, versioned contracts, persistent SQLite tasks and a Windows Codex execution adapter. Milestones 1–4 are verified within the approved synthetic scope. Milestone 4 specimen `b403` reached success after reviewed, quality-only recovery. Production and concurrent managed execution remain disabled. Use Node.js 24.13.0 or later. Setup requires no package installation. See the [project status report](docs/project-status-report.md).
+Blitz Agent provides guided local development through its project registry, persistent SQLite scheduler and pinned Windows Codex adapter. Dependency-free Node.js and React/Vite have passed integrated live acceptance. Next.js static export has passed non-model acceptance. Use the pinned JetBrains Node 24.13.0 runtime and one managed execution at a time. Factory setup requires no package installation. See the [operator guide](docs/operator-guide.md) and [project status report](docs/project-status-report.md).
 
 ```powershell
 npm test
@@ -16,15 +16,17 @@ The `schema` command emits the full JSON Schema for `factory.project.json`. Two 
 
 ### Trusted local projects
 
-Use the same CLI from the PhpStorm terminal. Dependency-free Node.js remains the accepted live workflow. Guided onboarding also identifies standalone JavaScript and TypeScript packages, including React, Vite, Next.js and TanStack dependencies, and proposes matching offline checks from the local installation.
+Use the same CLI from the PhpStorm terminal. Guided onboarding identifies supported standalone JavaScript and TypeScript packages and proposes matching offline checks from the local installation.
 
 ```powershell
 node src/cli.ts project onboard <path>
 node src/cli.ts project new <new-path>
 node src/cli.ts project verify <project-id>
 node src/cli.ts develop <project-id> "Describe the change and its acceptance criteria"
+node src/cli.ts project status <project-id>
 node src/cli.ts queue status
-node src/cli.ts task get <task-id>
+node src/cli.ts task delivery <task-id>
+node src/cli.ts task preview <task-id>
 node src/cli.ts task review-guided <task-id>
 ```
 
@@ -32,11 +34,11 @@ Choose `onboard` for an existing project or `new` for a Node starter. Review the
 
 `project verify <project-id>` runs permission diagnostics and reviewed gates without a model request. Existing local dependencies can be reused. For a reviewed public npm lockfile, onboarding can offer `registry` and show the lock digest before approval. This runs `npm ci` in a separate disposable directory with isolated npm configuration, a private cache, and lifecycle scripts disabled. Frozen provisioning for other lock formats, private registry credentials, shell scripts and linked workspaces remain outside this path.
 
-Package gates run under MXC against a disposable copy of the verified snapshot with read-only dependencies and offline access. TypeScript, ESLint, Node tests and a real React/Vite build passed together on Windows. Common build outputs are hashed and rechecked at review. Before `develop` can queue package work, `project verify` must have produced passing evidence for that contract and application snapshot. Where approved, the package planner selects reviewed skills and may use one read-only specialist. The writer and repair gates keep the existing ownership and budget controls.
+Package commands run under MXC against a disposable copy of the verified snapshot with read-only dependencies and offline access. Common build outputs are hashed and rechecked at review. If a package snapshot lacks passing preflight evidence, `develop` automatically runs approved non-model verification before submitting the writer. On new guided contracts the planner selects relevant approved skills and may use one read-only specialist if authorized. The writer and repair gates keep the existing ownership and budget controls.
 
 For a static export, define the browser route, two viewports and interaction assertions in a reviewed `blitz.browser.json`. Use `approve-browser` at onboarding to authorize the host-side Edge gate for that trusted project. A regular `approve` leaves the browser gate held. The existing Job Object supervisor runs the fixed verifier and serves hash-verified export files on an ephemeral loopback port. Edge uses its normal renderer protections, a disposable profile, a loopback-only HTTP proxy, and a request policy limited to the export origin. Codex, builds and project commands stay under MXC. This gate is for trusted static application output and provides browser-level controls without whole-process isolation. React/Vite and Next.js static exports passed non-model acceptance. Server-rendered runtime verification remains unsupported. See the [package preflight evidence](docs/project-status-report.md#package-project-preflight).
 
-To consider a skill from GitHub, review a pinned local checkout and run `node src/cli.ts skill import <checkout> <project-root>`. The prompt displays its HTTPS origin, commit, hash, and Markdown. Approval imports only the selected `SKILL.md` and records provenance. The onboarding prompt separately selects which skills to bind to the project.
+Use `skill discover <checkout>` to list candidates from a pinned local GitHub checkout and `skill import <checkout> <original-project-root>` to review and install one. Approval imports only the selected Markdown and records provenance. Choose the reviewed candidates during onboarding and inspect the registered revisions with `skill list <project-id>`.
 
 `task review-effects <task-id>` is the guarded operator path for an eligible stopped execution. Inspect its retained evidence before making an explicit effects decision. A reviewed timeout can close as failed. A successful writer checkpoint uses the existing quality-only continuation.
 
@@ -75,7 +77,7 @@ After restart, an eligible stale scheduled writer can continue through the exist
 
 ## Registry and tasks
 
-Run from the factory checkout. Substitute an authorized project root when onboarding is approved. The CLI creates `.factory-state/factory.sqlite` on first state use. Keep this directory local, private to authorized factory operators and outside registered project roots.
+Run from the factory checkout. Substitute an authorized project root when onboarding is approved. The first registration or other state-changing command initializes `.factory-state/factory.sqlite`. Status, delivery and preview commands open the existing database read-only. Keep the registry local, private to authorized factory operators and outside registered project roots.
 
 | Command after `node src/cli.ts` | Effect |
 | --- | --- |

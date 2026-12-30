@@ -4,10 +4,13 @@ import {test} from 'node:test'
 import {mkdirSync,mkdtempSync,realpathSync,unlinkSync,rmdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {directoryEffects,localCommand} from '../src/local-development.ts'
+import {directoryEffects,localCommand,usesLocalPlanning} from '../src/local-development.ts'
 import {inspectLocalProject,runLocalGit} from '../src/local-onboarding.ts'
 import {parseWriterFinal} from '../src/execution-adapter.ts'
-import {inspectGitHubSkill,importGitHubSkill} from '../src/local-skill-import.ts'
+import {discoverGitHubSkills,inspectGitHubSkill,importGitHubSkill} from '../src/local-skill-import.ts'
+import {FactoryStore} from '../src/store.ts'
+import {FactoryError} from '../src/contract.ts'
+import {enqueueWithPackagePreflight} from '../src/operator-workflow.ts'
 import {copyPackages,packageInvocation,packageTool,stagePackage} from '../src/package-development.ts'
 import {digest} from '../src/execution-adapter.ts'
 import {reviewNpmLock} from '../src/package-provisioning.ts'
@@ -178,7 +181,10 @@ test('GitHub skill import pins the Markdown and excludes bundled execution files
     runLocalGit(checkout,['add','--all'])
     runLocalGit(checkout,['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','Fixture'])
     const reviewed=inspectGitHubSkill(checkout,'SKILL.md')
-    const installed=importGitHubSkill(checkout,'SKILL.md',project,'stock-review',reviewed.sha256)
+    assert.deepEqual(discoverGitHubSkills(checkout),{remote:reviewed.remote,revision:reviewed.revision,candidates:['SKILL.md']})
+    assert.throws(()=>importGitHubSkill(checkout,'SKILL.md',project,'wrong-pin',reviewed.sha256,
+      {...reviewed,revision:'0'.repeat(40)}),{code:'SKILL_APPROVAL'})
+    const installed=importGitHubSkill(checkout,'SKILL.md',project,'stock-review',reviewed.sha256,reviewed)
     assert.equal(readFileSync(path.join(installed.path,'SKILL.md'),'utf8'),'# Stockroom review\n')
     assert.equal(JSON.parse(readFileSync(path.join(installed.path,'provenance.json'),'utf8')).commit,reviewed.revision)
     assert.throws(()=>readFileSync(path.join(installed.path,'runner.js')),{code:'ENOENT'})
@@ -188,4 +194,51 @@ test('GitHub skill import pins the Markdown and excludes bundled execution files
     assert(path.dirname(root)===temp && /^blitz-skill-[a-z0-9]{6}$/i.test(path.basename(root)) && realpathSync.native(root)===root)
     rmSync(root,{recursive:true,maxRetries:3})
   }
+})
+
+test('guided local planning stays inline until approved specialist or optional skill selection is useful',()=>{
+  const contract={contract_revision:'trusted-local-v2',expertise:{delegation:{mode:'disabled'},skills:[] as {required:boolean}[]}}
+  assert.equal(usesLocalPlanning(contract),false)
+  contract.expertise.skills.push({required:true})
+  assert.equal(usesLocalPlanning(contract),false)
+  contract.expertise.skills.push({required:false})
+  assert.equal(usesLocalPlanning(contract),true)
+  contract.expertise.skills=[]
+  contract.expertise.delegation.mode='conditional'
+  assert.equal(usesLocalPlanning(contract),true)
+  contract.contract_revision='trusted-local-v1'
+  assert.equal(usesLocalPlanning(contract),false)
+  assert.equal(usesLocalPlanning(contract,true),true)
+})
+
+test('status and delivery readers neither initialize nor mutate SQLite',()=>{
+  const root=mkdtempSync(path.join(realpathSync.native(tmpdir()),'blitz-readonly-'))
+  try {
+    assert.throws(()=>new FactoryStore(root,Date.now,{readOnly:true}),{code:'STATE_NOT_INITIALIZED'})
+    new FactoryStore(root).close()
+    const file=path.join(root,'factory.sqlite')
+    const before=digest(readFileSync(file))
+    const reader=new FactoryStore(root,Date.now,{readOnly:true})
+    try {
+      assert.deepEqual(reader.listTasks(),[])
+      assert.equal(reader.schedulerStatus().state,'idle')
+      assert.throws(()=>reader.db.exec('CREATE TABLE forbidden (id INTEGER)'),/readonly/)
+    } finally {reader.close()}
+    assert.equal(digest(readFileSync(file)),before)
+  } finally {rmSync(root,{recursive:true})}
+})
+
+test('one approved submission queues development only after a required package preflight passes',async()=>{
+  for(const passed of [false,true]) {
+    const calls:string[]=[]
+    const result=await enqueueWithPackagePreflight(()=>{
+      calls.push('enqueue')
+      if(calls.length===1) throw new FactoryError('PACKAGE_PREFLIGHT','Missing verification')
+    },async()=>{calls.push('verify');return {passed,result:'preflight-id'}})
+    assert.deepEqual(calls,passed?['enqueue','verify','enqueue']:['enqueue','verify'])
+    assert.deepEqual(result,{developmentQueued:passed,preflight:'preflight-id'})
+  }
+  await assert.rejects(enqueueWithPackagePreflight(()=>{
+    throw new FactoryError('BROWSER_APPROVAL','Missing browser approval')
+  },async()=>{throw Error('Approval errors cannot invoke verification')}),{code:'BROWSER_APPROVAL'})
 })

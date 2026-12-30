@@ -6,7 +6,9 @@ import { FactoryStore } from './store.ts'
 import { executeTask, summarizeTask, taskStatus } from './execute.ts'
 import { requireIsolatedExecution } from './execution-readiness.ts'
 import { queueReport, runScheduler } from './scheduler.ts'
-import { onboard, develop, reviewLocalDelivery, reviewSkill, reviewStoppedEffects } from './operator-workflow.ts'
+import { onboard, develop, reviewLocalDelivery, reviewSkill, reviewStoppedEffects, resumeQualityGuided } from './operator-workflow.ts'
+import {deliveryReport,previewDelivery} from './delivery.ts'
+import {discoverGitHubSkills} from './local-skill-import.ts'
 
 function payload(filename: string | undefined) {
   assert(filename, 'USAGE', 'Provide a JSON input file path, or - for standard input.')
@@ -27,15 +29,19 @@ try {
     'task execute': [2], 'task reconcile': [2], 'task resume-quality': [2], 'task review': [2],
     'workflow run': [2], 'workflow verify': [2],
     'queue add': [2], 'queue status': [0], 'scheduler run': [0, 1], 'scheduler stop': [0],
-    'project onboard':[1], 'project new':[1], 'project verify':[1], 'task review-guided':[1],
-    'skill import':[2], 'task review-effects':[1], develop:[0,1]
+    'project onboard':[1], 'project new':[1], 'project verify':[1], 'project status':[1], 'task review-guided':[1],
+    'skill import':[2], 'skill discover':[1], 'skill list':[1], 'task review-effects':[1],
+    'task delivery':[1], 'task preview':[1], 'task resume-guided':[1], develop:[0,1]
   }
   assert(rest.length === 0 && (group!=='develop'||extra===undefined) && Object.hasOwn(arities, key) &&
     arities[key].includes([arg, extra].filter(value => value !== undefined).length),
   'USAGE', 'See README.md for factory commands and arguments.')
   if (key === 'schema') result = contractSchema
+  else if(key==='skill discover') result=discoverGitHubSkills(arg!)
   else {
-    store = new FactoryStore(fileURLToPath(new URL('../.factory-state/', import.meta.url)))
+    const readOnly=['project list','project get','project status','task list','task get','task stale',
+      'task delivery','task preview','queue status','skill list'].includes(key)
+    store = new FactoryStore(fileURLToPath(new URL('../.factory-state/', import.meta.url)),Date.now,{readOnly})
     switch (key) {
       case 'project onboard': result=await onboard(store,arg!); break
       case 'project new': result=await onboard(store,arg!,true); break
@@ -43,14 +49,29 @@ try {
       case 'task review-guided': result=await reviewLocalDelivery(store,arg!); break
       case 'task review-effects': result=await reviewStoppedEffects(store,arg!); break
       case 'skill import': result=await reviewSkill(arg!,extra!); break
+      case 'skill list': {
+        const project=store.lookup(arg)
+        result={projectId:project.id,contractStatus:project.validation.status,
+          skills:project.validation.contract?.skill_catalogue??[]}
+        break
+      }
       case 'develop': result=await develop(store,command,arg); break
       case 'project add': result = store.register(arg, extra); break
       case 'project list': result = store.listProjects(); break
       case 'project get': result = store.lookup(arg); break
+      case 'project status': {
+        const project=store.lookup(arg)
+        const report=queueReport(store)
+        result={id:project.id,contractStatus:project.validation.status,source:project.root,
+          workspace:project.validation.contract?.execution?.cwd,scheduler:report.scheduler,
+          tasks:report.tasks.filter(task=>task.projectId===project.id)}
+        break
+      }
       case 'project remove': result = store.remove(arg); break
       case 'task add': result = store.createTask(payload(arg)); break
       case 'task list': result = store.listTasks(arg).map(taskStatus); break
       case 'task get': result = taskStatus(store.task(arg)); break
+      case 'task delivery': result = deliveryReport(store,arg); break
       case 'queue add': result = taskStatus(store.enqueueTask(arg, payload(extra))); break
       case 'queue status': result = queueReport(store); break
       case 'scheduler stop': result = store.stopScheduler(); break
@@ -83,15 +104,21 @@ try {
       case 'task stale': result = store.stale(); break
       case 'task recover': result = store.recover(arg, payload(extra)); break
       case 'task review': result = summarizeTask(store.reviewManagedTask(arg, payload(extra))); break
+      case 'task preview':
+      case 'task resume-guided':
       case 'task resume-quality': {
         const controller = new AbortController()
         const cancel = () => controller.abort()
         process.on('SIGINT', cancel)
         process.on('SIGTERM', cancel)
         try {
-          const outcome = summarizeTask(await store.resumeManagedQuality(arg, payload(extra), controller.signal))
-          if (!['succeeded', 'awaiting_review'].includes(outcome.state)) process.exitCode = 1
-          result = outcome
+          if(key==='task preview') result=await previewDelivery(store,arg,controller.signal)
+          else {
+            const outcome = key==='task resume-guided'?await resumeQualityGuided(store,arg,controller.signal):
+              await store.resumeManagedQuality(arg, payload(extra), controller.signal)
+            if (!['succeeded', 'awaiting_review'].includes(outcome.state)) process.exitCode = 1
+            result = key==='task resume-guided'?deliveryReport(store,arg):summarizeTask(outcome)
+          }
         } finally {
           process.off('SIGINT', cancel)
           process.off('SIGTERM', cancel)

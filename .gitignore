@@ -1,0 +1,4 @@
+# Local controller state and disposable allocations. Tracked historical records stay tracked.
+/.factory-state/
+/.factory-tmp/
+/.factory-*-backup-*/

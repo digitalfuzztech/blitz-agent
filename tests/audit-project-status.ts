@@ -1,7 +1,7 @@
 // Read-only evidence audit. No FactoryStore constructor or execution entry points.
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { lstatSync, readFileSync, realpathSync, readdirSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { artifactBytes, digest, readTermination, verifyPinnedFiles } from '../src/execution-adapter.ts'
@@ -209,7 +209,19 @@ for (const reg of registries) {
         const gateDirectory = path.dirname(artifact)
         for (const filename of ['gate-input.json', 'receipt.json']) retain(path.join(gateDirectory, filename))
         if (gate.build) retain(path.join(gateDirectory, gate.build.file))
-        for (const shot of gate.browser?.screenshots ?? []) retain(path.join(gateDirectory, shot.file))
+        if(gate.artifacts?.some(({file}:any)=>file==='package-build.json')) for(const output of gate.artifacts) {
+          const root=path.join(gateDirectory,'gate-output')
+          assert.equal(digest(artifactBytes(root,output.file)),output.sha256)
+          retain(path.join(root,output.file))
+        }
+        for (const shot of gate.browser?.screenshots ?? []) {
+          assert(/^viewport-\d+\.png$/.test(shot.file))
+          const locations=[gateDirectory,path.join(gateDirectory,'gate-output')].filter(root=>existsSync(path.join(root,shot.file)))
+          assert.equal(locations.length,1,'A retained screenshot must have one recognized evidence location.')
+          const [root]=locations
+          assert.equal(digest(artifactBytes(root,shot.file)),shot.sha256)
+          retain(path.join(root,shot.file))
+        }
       }
       if (execution.result?.identity?.executionId) {
         const writer = execution.controlled ? path.join(directory, execution.result.identity.executionId) : directory

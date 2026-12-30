@@ -11,7 +11,7 @@ import type { WorkspaceSnapshot } from './git-index-evidence.ts'
 import { checkSchema } from './schema.ts'
 import { verifyEffects } from './workspace-effects.ts'
 import { normalizeDevelopmentPlan } from './development-plan.ts'
-import { directoryEffects } from './local-development.ts'
+import { directoryEffects, usesLocalPlanning } from './local-development.ts'
 import { packageBuildEvidence,packageRoot } from './package-development.ts'
 
 export type ManagedIdentity = { projectId: string; runId: string; executionId: string; revision: number }
@@ -41,6 +41,7 @@ export function writerEvidence(execution: any, runs: readonly { execution?: any 
     same(result.delegation, { spawned: 0, completed: 0, pending: 0 }) && before,
   'RECOVERY_EVIDENCE', 'A durable controller-observed writer checkpoint is required.')
   if (contract.verification?.version===3 && !checkpoint.planningExecutionId) {
+    assert(!usesLocalPlanning(contract,c.requireSpecialist),'RECOVERY_EVIDENCE','The approved planning checkpoint is missing.')
     const diagnostics=c.phases.slice(0,2)
     assert(same(diagnostics.map((entry:any)=>entry.phase),['diagnostic-read','diagnostic-write']) &&
       diagnostics.every((entry:any)=>entry.result?.passed===true && entry.result.unchanged===true &&
@@ -121,7 +122,7 @@ export type QualityObservation = ReturnType<typeof import('./quality-evidence.ts
 }
 
 export function durableQuality(task: { id: string; projectId: string }, execution: any,
-  contract: any, snapshot: WorkspaceSnapshot, review = false) {
+  contract: any, snapshot: Pick<WorkspaceSnapshot,'work'>, review = false) {
   const gates = qualityPolicy(contract)
   const observations: QualityObservation[] = []
   for (const phase of execution.controlled.phases.filter((entry: any) => entry.phase === 'quality')) {

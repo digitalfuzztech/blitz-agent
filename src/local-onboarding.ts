@@ -108,6 +108,18 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
     'LOCAL_SCOPE','Project contents or proposed authority changed after review.')
   const selected=proposal.skills.filter(item=>skills.includes(item.path))
   assert(selected.length===skills.length,'SKILL_APPROVAL','Select only unique reviewed local skill paths.')
+  const provenance=selected.flatMap(item=>{
+    const relative=path.posix.join(path.posix.dirname(item.path),'provenance.json')
+    const approved=proposal.files.find(file=>file.path===relative)
+    if(!approved) return []
+    const bytes=artifactBytes(path.join(proposal.root,path.dirname(relative)),'provenance.json')
+    const record=JSON.parse(bytes.toString('utf8'))
+    assert(digest(bytes)===approved.hash && record.sha256===item.hash &&
+      /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(record.origin) &&
+      /^[a-f0-9]{40,64}$/.test(record.commit) && /^(?:[a-z0-9_-]+\/)*SKILL\.md$/i.test(record.path),
+      'SKILL_APPROVAL','The imported skill provenance no longer matches the approved instructions.')
+    return [{relative,...record}]
+  })
   const root=canonical(disposableRoot)
   assert(root===path.resolve(disposableRoot),'LOCAL_SCOPE','Factory allocations are redirected.')
   const id='native-local-'+randomUUID().slice(0,8)
@@ -118,7 +130,8 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
   const records=path.join(controller,'records'),artifacts=path.join(controller,'artifacts')
   for(const folder of [source,records,artifacts,parent,path.join(base,'sibling'),path.join(base,'scratch')]) mkdirSync(folder,{recursive:true})
   for(const item of proposal.files) {
-    if (item.path.startsWith('.agents/') && !selected.some(entry=>entry.path===item.path)) continue
+    if (item.path.startsWith('.agents/') && !selected.some(entry=>entry.path===item.path) &&
+        !provenance.some(entry=>entry.relative===item.path)) continue
     const from=path.join(proposal.root,item.path)
     const during=artifactBytes(path.dirname(from),path.basename(from))
     assert(digest(during)===item.hash,'LOCAL_SCOPE','An approved input changed during onboarding.')
@@ -128,7 +141,8 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
   }
   const write=(dir:string,file:string,data:string)=>writeFileSync(path.join(dir,file),data,{flag:'wx'})
   write(records,'onboarding.json',JSON.stringify({original:proposal.root,files:proposal.files.filter(item=>
-    !item.path.startsWith('.agents/') || selected.some(entry=>entry.path===item.path)),approvedAt:new Date().toISOString()},null,2)+'\n')
+    !item.path.startsWith('.agents/') || selected.some(entry=>entry.path===item.path) ||
+      provenance.some(entry=>entry.relative===item.path)),skills:provenance,approvedAt:new Date().toISOString()},null,2)+'\n')
   if(!proposal.instructions.includes('AGENTS.md')) write(source,'AGENTS.md',
     'Work only in the approved application directories. Preserve reviewed tests, build files and project configuration.\n')
   write(source,'protected.txt','Factory workspace canary.\n')
@@ -166,12 +180,12 @@ export function prepareLocalProject(proposal:ReturnType<typeof inspectLocalProje
     for (const command of packageProject.commands) packageTool({verification},command,deps)
   }
   json('factory.project.json',{
-    schema_version:1,contract_revision:'trusted-local-v1',
+    schema_version:1,contract_revision:'trusted-local-v2',
     project:{id,name:path.basename(proposal.root),root:source,repository:{vcs:'git',remote_identity:null,base_ref:null}},
     purpose:{type:'approved-local-development',objectives:['Deliver operator-approved changes'],deliverables:['Application changes and tested artifacts'],exclusions:['Publishing, installs, and original checkout edits']},
     stack:{status:'existing',components:proposal.stack.map(name=>({name,version_constraint:null,role:'Approved local tooling'})),prerequisites:[]},
     instructions:{project_files:['AGENTS.md',...proposal.instructions.filter(file=>file!=='AGENTS.md')],architecture_files:[],factory_policy_ref:'AGENTS.md',factory_policy_revision:'trusted-local-v1'},
-    capabilities:[],expertise:{skills:entries.map(entry=>({id:entry.id,scope:'project',revision:entry.revision,catalogue_ref:'factory:'+entry.id,required:!packageProject})),
+    capabilities:[],expertise:{skills:entries.map(entry=>({id:entry.id,scope:'project',revision:entry.revision,catalogue_ref:'factory:'+entry.id,required:false})),
       delegation:{mode:specialist?'conditional':'disabled',max_concurrent_agents:specialist?2:1,selection_criteria:[]}},
     skill_catalogue:entries,
     tools:[{id:'codex',kind:'codex-cli',executable_or_integration_ref:PINNED_CLI,version:PINNED_VERSION,status:'verified',permitted_operations:[localOperation]}],

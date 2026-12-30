@@ -7,6 +7,10 @@ import {packageRoot,packageTool,reviewedPackage} from './package-development.ts'
 
 export const localOperation = 'trusted-local-development'
 export const reviewedNode = 'reviewed-node'
+export function usesLocalPlanning(contract:any, requireSpecialist?:boolean) {
+  return Boolean(requireSpecialist || (contract.contract_revision==='trusted-local-v2' || contract.verification?.package_entries) &&
+    (contract.expertise.delegation.mode==='conditional' || contract.expertise.skills.some((entry:any)=>!entry.required)))
+}
 const ordinary = /^[a-z0-9][a-z0-9_.-]*(?:\/[a-z0-9][a-z0-9_.-]*)*$/i
 const protectedPart = /^(?:node_modules|package(?:-lock)?\.json|npm-shrinkwrap\.json|(?:yarn|pnpm)[.-]lock(?:\.yaml)?|bun\.lockb?|factory\.project\.json|agents\.md|[^/]+\.config\.[^/]+|tsconfig[^/]*\.json)$/i
 export function applicationPath(file:string) {

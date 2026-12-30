@@ -3,17 +3,33 @@ import {stdin,stdout} from 'node:process'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {mkdirSync,writeFileSync} from 'node:fs'
-import {assert} from './contract.ts'
+import {assert,canonical,contains,FactoryError} from './contract.ts'
 import {inspectLocalProject,prepareLocalProject} from './local-onboarding.ts'
 import {queueReport,runScheduler} from './scheduler.ts'
 import type {FactoryStore} from './store.ts'
 import {summarizeTask,taskStatus} from './execute.ts'
 import {inspectGitHubSkill,importGitHubSkill} from './local-skill-import.ts'
+import {controllerDb,disposableRoot} from './controlled-policy.ts'
+import {deliveryReport} from './delivery.ts'
 import type {ProvisionMode} from './package-provisioning.ts'
 
 function terminal() {
   assert(stdin.isTTY && stdout.isTTY,'OPERATOR_TERMINAL','Open the guided command in the PhpStorm terminal.')
   return createInterface({input:stdin,output:stdout})
+}
+
+export async function enqueueWithPackagePreflight<T>(enqueue:()=>void, verify:()=>Promise<{passed:boolean;result:T}>,
+  verificationOnly=false, signal?:AbortSignal) {
+  try {
+    enqueue()
+    return {developmentQueued:true}
+  } catch(error) {
+    if(verificationOnly || !(error instanceof FactoryError) || error.code!=='PACKAGE_PREFLIGHT') throw error
+  }
+  const {passed,result:preflight}=await verify()
+  if(!passed || signal?.aborted) return {developmentQueued:false,preflight}
+  enqueue()
+  return {developmentQueued:true,preflight}
 }
 
 export async function onboard(store:FactoryStore, root:string, fresh=false) {
@@ -69,7 +85,7 @@ export async function onboard(store:FactoryStore, root:string, fresh=false) {
 
 export async function develop(store:FactoryStore, projectInput?:string, requestInput?:string, verificationOnly=false) {
   const io=terminal()
-  let selection
+  let selection: {id:string; choice:string; options:Parameters<FactoryStore['enqueueTask']>[1]; projectId:string}
   try {
     const projectId=projectInput || (stdout.write(store.listProjects().map(p=>p.id+'\n').join('')),
       (await io.question('Registered project ID: ')).trim())
@@ -77,9 +93,11 @@ export async function develop(store:FactoryStore, projectInput?:string, requestI
     const contract=project.validation.contract
     assert(project.validation.status==='valid' && contract?.verification?.version===3,
       'LOCAL_SCOPE','Onboard an approved local project before using this entry point.')
-    const request=verificationOnly?'Run approved non-model verification only.':requestInput || await io.question('Development requirement: ')
+    const request=(verificationOnly?'Run approved non-model verification only.':requestInput || await io.question('Development requirement: ')).trim()
+    assert(request.length>0 && request.length<=6000,'INVALID_INPUT','Provide a development requirement up to 6000 characters.')
     const authHome=process.env.BLITZ_AUTH_HOME || (await io.question('Dedicated temporary Codex home: ')).trim()
-    const requireSpecialist=!verificationOnly && !contract.verification.package_entries && contract.expertise.delegation.mode==='conditional' &&
+    const requireSpecialist=!verificationOnly && contract.contract_revision!=='trusted-local-v2' &&
+      !contract.verification.package_entries && contract.expertise.delegation.mode==='conditional' &&
       (await io.question('Request a separate read-only specialist phase for this task? [no]: '))==='yes'
     stdout.write(JSON.stringify({project:projectId,workspace:contract.execution.cwd,request,requireSpecialist,verificationOnly,
       delegation:contract.expertise.delegation.mode,
@@ -87,22 +105,36 @@ export async function develop(store:FactoryStore, projectInput?:string, requestI
       budgets:contract.limits,contractHash:project.validation.hash,monetaryUsage:'unavailable'},null,2)+'\n')
     const choice=await io.question('Type run to approve and dispatch, or enqueue to approve and queue: ')
     assert(choice==='run'||choice==='enqueue','APPROVAL_REQUIRED','Task scope and budget were not approved.')
-    const task=store.enqueueTask(projectId,{id:'task-'+randomUUID(),request,authHome,mode:'controlled-native',
+    const options={id:'task-'+randomUUID(),request,authHome,mode:'controlled-native' as const,
       owner:'operator',approvedContractHash:project.validation.hash!,costReviewed:true,requireSpecialist,
-      ...(verificationOnly?{verificationOnly:true}:{})})
-    selection={id:task.id,choice}
+      ...(verificationOnly?{verificationOnly:true}:{})}
+    selection={id:options.id,choice,options,projectId}
   } finally {io.close()}
-  if(selection.choice==='enqueue') return queueReport(store)
   const controller=new AbortController()
   const cancel=()=>controller.abort()
   process.on('SIGINT',cancel)
   process.on('SIGTERM',cancel)
   try {
+    const enqueue=()=>store.enqueueTask(selection.projectId,selection.options)
+    const {preflight,developmentQueued}=await enqueueWithPackagePreflight(enqueue,async()=>{
+      const id='preflight-'+randomUUID()
+      store.enqueueTask(selection.projectId,{...selection.options,id,request:'Run approved non-model verification only.',
+        verificationOnly:true,requireSpecialist:false})
+      stdout.write(`Running non-model package preflight ${id}.\n`)
+      const report=await runScheduler(store,1,controller.signal,id)
+      const task=taskStatus(store.task(id))
+      return {passed:report.actions.length===1 && ['succeeded','awaiting_review'].includes(task.state),
+        result:{reason:report.reason,actions:report.actions,task}}
+    },verificationOnly,controller.signal)
+    if(!developmentQueued) {
+      process.exitCode=1
+      return {preflight,developmentQueued:false}
+    }
+    if(selection.choice==='enqueue') return {task:selection.id,preflight,...queueReport(store)}
     const result=await runScheduler(store,1,controller.signal,selection.id)
     if(!result.actions.length || result.actions.some(action=>action.error || !['succeeded','awaiting_review'].includes(action.state??''))) process.exitCode=1
     const task=store.task(selection.id)
-    return {reason:result.reason,actions:result.actions,
-      workspace:store.lookup(task.projectId).validation.contract?.execution?.cwd,delivery:summarizeTask(task)}
+    return {reason:result.reason,actions:result.actions,preflight,delivery:deliveryReport(store,task.id)}
   } finally {
     process.off('SIGINT',cancel)
     process.off('SIGTERM',cancel)
@@ -115,8 +147,7 @@ export async function reviewLocalDelivery(store:FactoryStore,id:string) {
   assert(task.state==='awaiting_review' && run?.execution,'REVIEW_REQUIRED','Only a task awaiting review can be decided.')
   const io=terminal()
   try {
-    const project=store.lookup(task.projectId)
-    stdout.write(JSON.stringify({workspace:project.validation.contract?.execution?.cwd,...summarizeTask(task)},null,2)+'\n')
+    stdout.write(JSON.stringify(deliveryReport(store,id),null,2)+'\n')
     const decision=await io.question('Type approve or reject after reviewing the delivery: ')
     assert(decision==='approve'||decision==='reject','REVIEW_REQUIRED','No review decision was recorded.')
     const reason=(await io.question('Review note: ')).trim()
@@ -139,6 +170,9 @@ export async function reviewStoppedEffects(store:FactoryStore,id:string) {
 }
 
 export async function reviewSkill(checkout:string, project:string) {
+  const target=canonical(path.resolve(project))
+  assert(!contains(path.resolve(disposableRoot),target) && !contains(path.resolve(controllerDb),target),
+    'SKILL_APPROVAL','Stage the reviewed skill in the original project before onboarding a fresh managed copy.')
   const io=terminal()
   try {
     const relative=(await io.question('SKILL.md path in the GitHub checkout [SKILL.md]: ')).trim()||'SKILL.md'
@@ -148,6 +182,21 @@ export async function reviewSkill(checkout:string, project:string) {
     stdout.write('Import Markdown only into '+path.resolve(project)+'. Select it explicitly when onboarding.\n')
     assert((await io.question('Approve these exact bytes for the project? Type approve: '))==='approve',
       'SKILL_APPROVAL','No skill was installed.')
-    return importGitHubSkill(checkout,relative,project,id,candidate.sha256)
+    return importGitHubSkill(checkout,relative,target,id,candidate.sha256,candidate)
   } finally {io.close()}
+}
+
+export async function resumeQualityGuided(store:FactoryStore,id:string,signal?:AbortSignal) {
+  const task=store.task(id)
+  const run=task.runs.at(-1)
+  assert(task.state==='verifying' && task.claim && store.now()-task.claim.heartbeat>=30000 && run?.execution?.controlled?.writerCheckpoint,
+    'QUALITY_CHECKPOINT','Only a stale verifying task with a recorded writer checkpoint can continue.')
+  const io=terminal()
+  try {
+    stdout.write(JSON.stringify(deliveryReport(store,id),null,2)+'\n')
+    assert((await io.question('Continue remaining deterministic quality gates? Type resume: '))==='resume',
+      'APPROVAL_REQUIRED','The execution claim remains held.')
+  } finally {io.close()}
+  return store.resumeManagedQuality(id,{projectId:task.projectId,runId:run.id,
+    executionId:run.execution.id,revision:task.revision},signal)
 }
