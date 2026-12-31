@@ -23,6 +23,10 @@ for (const [scenario, name] of [
   ['scheduler-terminal','scheduler preserves failed and rejected outcomes and refuses dependent work'],
   ['scheduler-stop','competing scheduler processes are fenced and an operator stop drains the current task'],
   ['scheduler-interrupt','interrupted scheduler can restart without replaying an ambiguous gate'],
+  ['early-writer-review','early writer exit review persists failure and releases ownership atomically after restart'],
+  ['early-writer-integrity','early writer review refuses worker-only evidence and mismatched run, phase or process identities'],
+  ['early-writer-effects','early writer review refuses model activity and changed worktree, protection, contract or Git evidence'],
+  ['early-writer-approval','early writer review requires an explicit note and rejects stale or conflicting revisions'],
   ['static-quality','managed static application builds, passes real desktop and mobile interactions, and survives reopened review']
 ]) {
   test(name, t => {

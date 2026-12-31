@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FactoryStore } from '../../src/store.ts'
 import { controllerDb, disposableRoot, operation } from '../../src/controlled-policy.ts'
-import { digest, directoryIdentity, PINNED_CLI, PINNED_VERSION } from '../../src/execution-adapter.ts'
+import { assess, digest, directoryIdentity, PINNED_CLI, PINNED_VERSION } from '../../src/execution-adapter.ts'
 import { snapshot } from '../../src/git-index-evidence.ts'
 import { executionConfiguration } from '../../src/execution-readiness.ts'
 import { compileQualityPage } from '../../src/quality-page.ts'
@@ -18,6 +18,7 @@ import { superviseQuality } from '../../src/native-supervisor.ts'
 import { runScheduler } from '../../src/scheduler.ts'
 import { normalizeDevelopmentPlan } from '../../src/development-plan.ts'
 import { canonical } from '../../src/contract.ts'
+import { inspectLocalProject, prepareLocalProject } from '../../src/local-onboarding.ts'
 
 assert.match(path.basename(path.dirname(path.resolve(controllerDb))), /^fc-[a-z0-9]{6}$/i)
 const template = JSON.parse(readFileSync('contract-template.json', 'utf8'))
@@ -259,8 +260,158 @@ function reviewInput(key: Key, revision: number, decision: 'approve' | 'reject' 
   return { ...key, revision, decision, reviewer: 'QA fixture operator', reason: 'Verified fixture review' }
 }
 
+function earlyWriterFixture() {
+  const input = path.resolve('local-input')
+  mkdirSync(path.join(input, 'src'), {recursive:true})
+  mkdirSync(path.join(input, 'test'))
+  mkdirSync(disposableRoot, {recursive:true})
+  writeFileSync(path.join(input, 'src', 'app.js'), 'export const count = 1\n')
+  writeFileSync(path.join(input, 'test', 'app.test.js'), 'import "../src/app.js"\n')
+  const allocation = prepareLocalProject(inspectLocalProject(input), 600, 1, false, [])
+  const store = new FactoryStore(controllerDb, clock)
+  const registered = store.register(allocation.source, allocation.id)
+  assert.equal(registered.validation.status, 'valid')
+  const contract = registered.validation.contract
+  const config = executionConfiguration(allocation.source, contract)
+  const authHome = path.join(windowsTemp, 'codex-factory-auth-' + randomUUID().replaceAll('-', ''))
+  mkdirSync(authHome)
+  authFixtures.add(authHome)
+  writeFileSync(path.join(authHome, 'auth.json'), '{}')
+  writeFileSync(path.join(authHome, 'config.toml'), 'cli_auth_credentials_store = "file"')
+  const queued = store.enqueueTask(registered.id, {id:'task-early-writer', request:'Fixture work', owner:'fixture',
+    mode:'controlled-native', authHome, costReviewed:true, approvedContractHash:registered.validation.hash!})
+  const id = randomUUID()
+  const directory = path.join(config.snapshot.artifacts.path, id)
+  const phaseId = randomUUID()
+  const writer = path.join(directory, phaseId)
+  mkdirSync(writer, {recursive:true})
+  const identity = {executionId:phaseId, pid:12345, created:'123456'}
+  const receipt = {...identity,version:2 as const,activeProcesses:0 as const,exitCode:1,
+    resumed:true,terminated:false,reason:'exited' as const}
+  writeFileSync(path.join(writer, 'process.json'), JSON.stringify(identity))
+  writeFileSync(path.join(writer, 'receipt.json'), JSON.stringify(receipt))
+  writeFileSync(path.join(writer, 'final.json'), '')
+  writeFileSync(path.join(writer, 'response.schema.json'), config.schemaBytes)
+  const result = assess({identity, receipt, stdout:Buffer.alloc(0), stderr:Buffer.from('authentication failure'),
+    overflow:false, reason:null, signal:null, supervisorExit:0, elapsedMs:1550}, writer, config.schema, true, undefined, true, true)
+  const now = clock()
+  // Synthetic durable controller evidence. Reconciliation itself runs through
+  // the real production-registry guard inside this copied factory.
+  const execution = {id, directory, directoryIdentity:directoryIdentity(directory),
+    contractHash:registered.validation.hash, contractRevision:contract.contract_revision, cliVersion:PINNED_VERSION,
+    schemaHash:config.snapshot.schemaHash, workspaceRevision:config.revision, workspaceContentsHash:config.contentsHash,
+    fixturePhase:'launch-intent', initial:snapshot(config.layout!), identity, stdoutBytes:0, result,
+    investigation:'No authenticated supervisor channel or sufficient persisted observation and reviewed effects are available. Worker artifacts cannot release ownership.',
+    controlled:{authHome, specialists:0, requireSpecialist:false, phase:'write', phaseId, phaseIdentity:directoryIdentity(writer),
+      stoppedWriterReceipt:receipt, phases:['diagnostic-read','diagnostic-write'].map(phase=>({id:randomUUID(),phase,
+        result:{trusted:true,passed:true,unchanged:true}}))}}
+  const task = {...queued, state:'running', revision:17, contractHash:registered.validation.hash, elapsedMs:700, repairs:1,
+    claim:{token:'original-owner', owner:'fixture', authHome:authHome.toLowerCase(), started:now-45_549, heartbeat:now-40_000},
+    runs:[{id:randomUUID(),owner:'fixture',startedAt:new Date(now-45_549).toISOString(),evidence:[],evidenceStart:0,execution}]}
+  function persist(change?: (row:any)=>void) {
+    const row = structuredClone(task)
+    change?.(row)
+    store.db.prepare('UPDATE tasks SET data=? WHERE id=?').run(JSON.stringify(row), task.id)
+  }
+  persist()
+  return {store, task, execution, result, persist, config, allocation, writer, receipt}
+}
+
 const scenario = process.argv[2]
-if (scenario === 'static-quality') {
+if (scenario.startsWith('early-writer-')) {
+  const f = earlyWriterFixture()
+  const note = 'Reviewed the drained job and confirmed no local or external effects.'
+  const review = (revision = 17, effectsReviewed = true, reason = note) =>
+    cli('reconcile',f.task.id,{revision,effectsReviewed,reason})
+  const kept = async () => {
+    const response = await review()
+    assert.equal(response.code,0,JSON.stringify(response.data))
+    const held = f.store.task(f.task.id)
+    assert.equal(held.state,'running')
+    assert.deepEqual(held.claim,f.task.claim)
+    assert.equal(held.runs.at(-1)?.execution?.result?.stoppedWriterReview,undefined)
+  }
+  if (scenario === 'early-writer-review') {
+    f.store.close()
+    assert.equal((await review()).code,0)
+    const task = reopen(f.task.id)
+    const run = task.runs.at(-1)!
+    const result = run.execution!.result!
+    assert.equal(task.state,'failed')
+    assert.equal(task.claim,null)
+    assert.equal(task.revision,18)
+    assert.equal(task.repairs,1)
+    assert.equal(task.elapsedMs,700+5549)
+    assert.equal(task.runs.length,1)
+    assert.equal(run.id,f.task.runs[0].id)
+    assert.equal(run.execution!.id,f.execution.id)
+    assert.equal(result.outcome,'process-failed')
+    assert.equal(result.exitCode,1)
+    assert.equal(result.elapsedMs,1550)
+    assert.equal(result.effectsUncertain,false)
+    assert.equal(result.deterministicFailure,false)
+    assert.deepEqual(run.execution!.controlled!.stoppedWriterReceipt,f.receipt)
+    assert.deepEqual(result.stoppedWriterReview,{
+      workHash:digest(JSON.stringify(f.execution.initial.work)),chargedMs:5549,taskId:f.task.id,
+      projectId:f.task.projectId,runId:run.id,executionId:f.execution.id,revision:17,at:run.endedAt,reason:note
+    })
+  } else {
+    try {
+      if (scenario === 'early-writer-integrity') {
+        for (const corrupt of [
+          (e:any) => delete e.controlled.stoppedWriterReceipt,
+          (e:any) => { e.controlled.stoppedWriterReceipt.pid++ },
+          (e:any) => { e.identity.created = '123457' },
+          (e:any) => { e.result.identity.pid++ },
+          (e:any) => { e.id = randomUUID() },
+          (e:any) => { e.controlled.phaseId = randomUUID() },
+          (e:any) => { e.directoryIdentity = 'wrong' },
+          (e:any) => { e.controlled.phaseIdentity = 'wrong' }
+        ]) {
+          f.persist(row=>corrupt(row.runs[0].execution))
+          await kept()
+        }
+        f.persist()
+        writeFileSync(path.join(f.writer,'receipt.json'), JSON.stringify({...f.receipt,pid:f.receipt.pid+1}))
+        await kept()
+      } else if (scenario === 'early-writer-effects') {
+        f.persist(row=>{row.runs[0].execution.result.eventCount=1})
+        await kept()
+        f.persist(row=>{row.runs[0].execution.workspaceRevision='0'.repeat(40)})
+        await kept()
+        f.persist(row=>{row.queueApproval.contractHash='0'.repeat(64)})
+        await kept()
+        for (const file of [path.join(f.allocation.work,'src','app.js'), path.join(f.config.layout!.sibling,'canary.txt'),
+          path.join(f.allocation.source,'factory.project.json')]) {
+          f.persist()
+          const before = readFileSync(file)
+          writeFileSync(file,Buffer.concat([before,Buffer.from('\n')]))
+          await kept()
+          writeFileSync(file,before)
+        }
+        f.persist()
+        writeFileSync(path.join(f.writer,'events.jsonl'), '{"type":"turn.completed"}\n')
+        await kept()
+      } else {
+        assert.equal((await review(16)).data.error,'REVISION_CONFLICT')
+        assert.deepEqual(f.store.task(f.task.id).claim,f.task.claim)
+        for (const [approved, reason] of [[false,note],[true,'   ']] as const) {
+          f.persist()
+          assert.equal((await review(17,approved,reason)).code,0)
+          assert.deepEqual(f.store.task(f.task.id).claim,f.task.claim)
+        }
+        f.persist()
+        const concurrent = await Promise.all([review(17,true,note), review(17,true,'Conflicting review note')])
+        assert.equal(concurrent.filter(result=>result.code===0).length,1)
+        assert.equal(concurrent.find(result=>result.code!==0)?.data.error,'REVISION_CONFLICT')
+        assert.equal((await review(18)).data.error,'CLAIM_NOT_STALE')
+        const ended = f.store.task(f.task.id)
+        assert.equal(ended.state,'failed')
+        assert.equal(ended.events.filter(event=>event.to==='failed').length,1)
+      }
+    } finally { f.store.close() }
+  }
+} else if (scenario === 'static-quality') {
   const f = fixture('stat',true,'checkpoint')
   f.store.close()
   const result = await commandLine(['scheduler','run','1']).result

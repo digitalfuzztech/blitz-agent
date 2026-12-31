@@ -29,7 +29,7 @@ import type { ManagedIdentity, QualityObservation, ReviewCheckpoint, WriterCheck
 import { acquireLease, leaseStatus, ownLease, releaseLease, renewLease, stopLease } from './scheduler-lease.ts'
 import { verifyQualityInput, staticWriterPolicy } from './static-application.ts'
 import { directoryEffects, localCommand, localOperation, usesLocalPlanning } from './local-development.ts'
-import { reviewedWriterTimeout } from './writer-timeout-review.ts'
+import { reviewedWriterTimeout, verifyEarlyWriterExit } from './writer-timeout-review.ts'
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled'])
 const active = new Set(['running', 'verifying', 'repairing'])
@@ -1452,7 +1452,8 @@ export class FactoryStore {
     return this.transaction(() => {
       const task = this.task(id)
       this.revision(task, revision)
-      const execution = task.runs.at(-1)?.execution
+      const run = task.runs.at(-1)
+      const execution = run?.execution
       assert(execution && task.claim && this.now() - task.claim.heartbeat >= 30_000,
         'CLAIM_NOT_STALE', 'Reconcile only an interrupted managed execution after its claim becomes stale.')
       // The controlled planner stores controller-observed termination BEFORE
@@ -1540,6 +1541,55 @@ export class FactoryStore {
         // Keep the authenticated historical observation intact if a review
         // cannot yet be substantiated; it must remain possible to review later.
         return task
+      }
+      if (process.platform === 'win32' && this.directory === path.resolve(controlled.controllerDb) &&
+          effectsReviewed === true && typeof reason === 'string' && reason.trim() && reason.length <= 1000 &&
+          task.state === 'running' && execution.initial && execution.controlled?.phase === 'write' &&
+          execution.result?.outcome === 'process-failed' && task.queueApproval && !task.queueApproval.verificationOnly &&
+          this.executionDirectoryMatches(execution)) {
+        let validated: {workHash: string; chargedMs: number} | undefined
+        try {
+          const c = execution.controlled
+          const approval = task.queueApproval
+          const project = this.lookup(task.projectId)
+          const contract = project.validation.contract
+          assert(project.validation.status === 'valid' && contract.verification?.version === 3 &&
+            contract.contract_revision === execution.contractRevision &&
+            project.validation.hash === execution.contractHash && task.contractHash === execution.contractHash &&
+            approval.contractHash === execution.contractHash && approval.workspaceRevision === execution.workspaceRevision &&
+            approval.authHome === c.authHome && approval.authHome.toLowerCase() === task.claim.authHome,
+          'RECOVERY_EVIDENCE', 'The original scheduled project authorization changed.')
+          const config = executionConfiguration(project.root, contract)
+          const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+          assert(config.policy === localOperation && config.layout && isDeepStrictEqual(config.snapshot, project.executionPaths) &&
+            config.revision === execution.workspaceRevision && config.contentsHash === execution.workspaceContentsHash &&
+            config.snapshot.schemaHash === execution.schemaHash && uuid.test(execution.id) && uuid.test(c.phaseId ?? '') &&
+            execution.directory === path.join(config.snapshot.artifacts.path, execution.id),
+          'RECOVERY_EVIDENCE', 'The registered executable workspace or run identity changed.')
+          const directory = path.join(execution.directory, c.phaseId!)
+          assert(directoryIdentity(directory) === c.phaseIdentity, 'RECOVERY_EVIDENCE', 'Writer directory was replaced.')
+          verifyEarlyWriterExit(execution, readTermination(directory))
+          assert(digest(artifactBytes(directory, 'response.schema.json')) === execution.schemaHash &&
+            artifactBytes(directory, 'events.jsonl').equals(Buffer.from('\n')) &&
+            artifactBytes(directory, 'final.json').length === 0,
+          'RECOVERY_EVIDENCE', 'Retained writer artifacts do not match the no-output observation.')
+          const current = snapshot(config.layout)
+          assert(sameWorkspace(execution.initial, current) && sameWorkspace(current, snapshot(config.layout)),
+            'WORKSPACE_EFFECTS', 'The worktree or a protected snapshot changed.')
+          const chargedMs = Math.max(task.claim.heartbeat - task.claim.started, Number(execution.result.elapsedMs))
+          assert(Number.isSafeInteger(chargedMs) && chargedMs >= 0, 'RECOVERY_EVIDENCE', 'Invalid active runtime evidence.')
+          validated = {workHash: digest(JSON.stringify(current.work)), chargedMs}
+        } catch { /* missing or altered evidence cannot release the claim */ }
+        if (validated) {
+          const now = this.now()
+          execution.result = { ...execution.result, originalEffectsUncertain: true, effectsReviewed: true,
+            effectsUncertain: false, deterministicFailure: false, stoppedWriterReview: {
+              ...validated, taskId: id, projectId: task.projectId, runId: run!.id, executionId: execution.id,
+              revision, at: new Date(now).toISOString(), reason: reason.trim()
+            } }
+          execution.investigation = 'Early writer exit reconciled as failed after explicit effects review. No retry authorized.'
+          return this.update(task, 'failed', execution.investigation, now, validated.chargedMs)
+        }
       }
       execution.investigation = 'No authenticated supervisor channel or sufficient persisted observation and reviewed effects are available. Worker artifacts cannot release ownership.'
       task.revision++

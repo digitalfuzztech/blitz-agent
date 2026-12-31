@@ -8,6 +8,37 @@ import { verifyEffects } from './workspace-effects.ts'
 import type { Change } from './workspace-effects.ts'
 import { directoryEffects } from './local-development.ts'
 
+export function verifyEarlyWriterExit(execution: any,
+  observed: {identity: ProcessIdentity | null; receipt: Capture['receipt']}) {
+  const c = execution.controlled
+  const result = execution.result
+  const { identity, receipt } = observed
+  // This profile is limited to an inline writer that exited before producing
+  // model output. The controller's record is required independently of disk.
+  assert(c?.phase === 'write' && execution.fixturePhase === 'launch-intent' &&
+    !c.writerCheckpoint && !c.reviewCheckpoint && !c.development &&
+    c.specialists === 0 && c.requireSpecialist === false &&
+    same(c.phases?.map((phase: any) => phase.phase), ['diagnostic-read', 'diagnostic-write']) &&
+    c.phases.every(({result}: any) => result?.trusted === true && result.passed === true && result.unchanged === true) &&
+    c.stoppedWriterReceipt && receipt?.version === 2 && receipt.exitCode === 1 && receipt.reason === 'exited' &&
+    receipt.resumed === true && receipt.terminated === false && receipt.activeProcesses === 0 &&
+    same(receipt, c.stoppedWriterReceipt) && identity && identity.executionId === c.phaseId &&
+    identity.executionId === receipt.executionId && identity.pid === receipt.pid && identity.created === receipt.created &&
+    same(identity, execution.identity) && same(identity, result?.identity),
+  'RECOVERY_EVIDENCE', 'The stopped writer requires matching controller-observed identity and termination.')
+  assert(result.outcome === 'process-failed' && result.effectsUncertain === true &&
+    result.exitCode === 1 && result.supervisorExit === 0 && result.signal === null &&
+    Number.isSafeInteger(result.elapsedMs) && result.elapsedMs >= 0 &&
+    execution.stdoutBytes === 0 && result.eventCount === 0 && result.sessionId === null && result.usage === null &&
+    result.malformed === false && result.overflow === false &&
+    result.terminalCompleted === false && result.finalMatchesEvent === false &&
+    result.outputState === 'invalid-output' && result.finalHash === null &&
+    same(result.unexpectedItemTypes, []) && same(result.unexpectedToolNames, []) &&
+    same(result.delegation, {spawned:0, completed:0, pending:0}) &&
+    same(result.codeMode, {paired:0, withProjectedActivity:0, withoutProjectedActivity:0}),
+  'RECOVERY_EVIDENCE', 'Only the observed exit-1 writer profile without model activity supports this review.')
+}
+
 // Inputs come from a revision-fenced controller record and actual workspace
 // snapshot. The caller additionally checks directory identities and contract.
 export function reviewedWriterTimeout(execution: any,
