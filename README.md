@@ -2,6 +2,8 @@
 
 Blitz Agent provides guided local development through its project registry, persistent SQLite scheduler and pinned Windows Codex adapter. Dependency-free Node.js and React/Vite have passed integrated live acceptance. Next.js static export has passed non-model acceptance. Use the pinned JetBrains Node 24.13.0 runtime and one managed execution at a time. Factory setup requires no package installation. See the [operator guide](docs/operator-guide.md) and [project status report](docs/project-status-report.md).
 
+The optional [graphical workspace](docs/graphical-workspace.md) uses React and TypeScript over the same local controller. The graphical bundle has its own locked dependencies and starts on loopback with `npm run web` after building it.
+
 ```powershell
 npm test
 node src/cli.ts schema

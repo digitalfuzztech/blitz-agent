@@ -51,6 +51,7 @@ type Evidence = { gate: string; passed: boolean; artifact: string }
 type Claim = { owner: string; token: string; heartbeat: number; started: number; authHome?: string }
 type QueueApproval = {
   contractHash: string; workspaceRevision: string; approvedAt: string; owner: string; authHome: string
+  approvedContentsHash?: string
   authIdentity: string; costReviewed: boolean; requireSpecialist: boolean
   maxRunSeconds: number; maxRepairCycles: number
   verificationOnly?: boolean
@@ -302,6 +303,7 @@ export class FactoryStore {
 
   enqueueTask(projectId: string, input: Omit<ControlledInput, 'revision'> & {
     id: string; request: string; dependencies?: string[]; mode: 'controlled-native'; verificationOnly?: boolean
+    approvedContentsHash?: string; approvedAuthIdentity?: string
   }) {
     this.schedulerBoundary()
     identifier(input.id)
@@ -330,13 +332,18 @@ export class FactoryStore {
         acceptance: [`structured-output:${contract.execution.result_gate}`] })
       const { plan, home } = this.executionPreflight(task.id, input.authHome)
       assert([controlled.operation,localOperation].includes(plan.policy) && plan.revision, 'NATIVE_APPROVAL', 'The approved revision and managed layout are required.')
+      const authIdentity = directoryIdentity(home)
+      assert((input.approvedContentsHash === undefined || input.approvedContentsHash === plan.contentsHash) &&
+        (input.approvedAuthIdentity === undefined || input.approvedAuthIdentity === authIdentity),
+      'NATIVE_APPROVAL', 'The reviewed workspace snapshot or authentication allocation changed.')
       if(!input.verificationOnly && contract.verification?.package_entries) {
         this.requirePackagePreflight(projectId,input.approvedContractHash,contract,plan.layout!)
       }
       assert(process.env.LOCALAPPDATA && path.dirname(home) === canonical(path.join(process.env.LOCALAPPDATA, 'Temp')),
         'AUTH_ISOLATION', 'The scheduled authentication home must be a direct child of the native Windows Temp directory.')
       task.queueApproval = { contractHash: input.approvedContractHash, workspaceRevision: plan.revision,
-        approvedAt: task.createdAt, owner: input.owner, authHome: home, authIdentity: directoryIdentity(home),
+        approvedAt: task.createdAt, owner: input.owner, authHome: home, authIdentity,
+        ...(input.approvedContentsHash ? {approvedContentsHash:input.approvedContentsHash}:{}),
         costReviewed: input.costReviewed === true, requireSpecialist: input.requireSpecialist === true,
         maxRunSeconds: contract.limits.max_run_seconds, maxRepairCycles: contract.limits.max_repair_cycles,
         ...(input.verificationOnly?{verificationOnly:true}:{}) }
@@ -1178,6 +1185,7 @@ export class FactoryStore {
         const queued = task.queueApproval
         assert(approved?.schedulerToken && !!approved.verificationOnly === !!queued.verificationOnly &&
           queued.contractHash === approved.contractHash && queued.workspaceRevision === plan.revision &&
+          (task.runs.length > 0 || !queued.approvedContentsHash || queued.approvedContentsHash === plan.contentsHash) &&
           queued.authHome === home && queued.authIdentity === directoryIdentity(home) &&
           queued.owner === input.owner && queued.requireSpecialist === approved.requireSpecialist &&
           queued.costReviewed === input.costReviewed,

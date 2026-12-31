@@ -318,7 +318,44 @@ function earlyWriterFixture() {
 }
 
 const scenario = process.argv[2]
-if (scenario.startsWith('early-writer-')) {
+if (scenario === 'web-review') {
+  const f = fixture('stat',true,'checkpoint')
+  f.store.close()
+  const result = await commandLine(['scheduler','run','1']).result
+  assert.equal(result.code,0,JSON.stringify(result.data))
+  const store = new FactoryStore(controllerDb)
+  const {startWeb} = await import('../../src/web-server.ts')
+  const web=await startWeb(store,process.argv[3])
+  try {
+    const opened=await fetch(web.origin+'/api/session',{method:'POST',
+      headers:{Origin:web.origin,'Content-Type':'application/json'},
+      body:JSON.stringify({bootstrap:new URL(web.url).hash.slice(1)})})
+    assert.equal(opened.status,200)
+    const {session,csrf}=await opened.json()
+    const taskPath='/api/projects/'+f.task.projectId+'/tasks/'+f.task.id
+    const get=(suffix='')=>fetch(web.origin+taskPath+suffix,{headers:{Authorization:'Bearer '+session}})
+    const panel=await (await get()).json()
+    assert.equal(panel.state,'awaiting_review')
+    assert.deepEqual(panel.gates.map((gate:any)=>gate.status),['PASS','PASS','PASS'])
+    const image=await get('/screen/2/0')
+    assert.equal(image.status,200)
+    assert.equal(image.headers.get('Content-Type'),'image/png')
+    assert.equal(digest(Buffer.from(await image.arrayBuffer())),panel.gates[2].screenshots[0].sha256)
+    const approval={approved:true,revision:panel.revision,contractHash:panel.contractHash,runId:panel.runId,
+      executionId:panel.executionId,decision:'approve',reason:'Verified browser and deterministic gate evidence in the local interface.'}
+    async function review(data:any) {
+      return fetch(web.origin+taskPath+'/review',{method:'POST',headers:{Authorization:'Bearer '+session,
+        Origin:web.origin,'Content-Type':'application/json','X-Blitz-CSRF':csrf},body:JSON.stringify(data)})
+    }
+    assert.equal((await review({...approval,executionId:randomUUID()})).status,409)
+    assert.equal((await review({...approval,revision:approval.revision-1})).status,409)
+    const reviewed=await review(approval)
+    assert.equal(reviewed.status,200)
+    assert.equal((await reviewed.json()).state,'succeeded')
+    assert.equal((await review(approval)).status,409)
+    assert.equal(reopen(f.task.id).runs.at(-1)!.review!.reason,approval.reason)
+  } finally { await web.close();store.close() }
+} else if (scenario.startsWith('early-writer-')) {
   const f = earlyWriterFixture()
   const note = 'Reviewed the drained job and confirmed no local or external effects.'
   const review = (revision = 17, effectsReviewed = true, reason = note) =>

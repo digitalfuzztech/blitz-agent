@@ -2,6 +2,8 @@
 
 Use Blitz Agent for trusted local projects whose checks fit the approved Windows bindings. Dependency-free Node.js and React/Vite have passed live acceptance. Next.js static export has passed non-model acceptance. Keep one managed execution active across all projects.
 
+For graphical onboarding, project conversations, task approvals and delivery review, use the [local graphical workspace](graphical-workspace.md).
+
 ## Set up the terminal
 
 Open the factory root in PhpStorm and use its PowerShell terminal. Use the exact pinned JetBrains Node runtime and Codex launcher already configured for this workstation. To select the existing runtime without editing global PATH, use:

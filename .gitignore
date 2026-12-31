@@ -2,3 +2,5 @@
 /.factory-state/
 /.factory-tmp/
 /.factory-*-backup-*/
+/web/node_modules/
+/web/dist/
